@@ -214,6 +214,172 @@ test("filters the calendar by one or several statuses", async () => {
   expect(screen.getByRole("button", { name: /Catan/ })).toBeVisible();
 });
 
+test("generates a completed-match visual summary and exposes game details", async () => {
+  const baseMatch = matchForToday();
+  const gameNames = ["Harmonies", "Azul", "Catan", "Sky Team", "Flip 7"];
+  const completedMatches = Array.from({ length: 20 }, (_, index) => {
+    const gameIndex = index % gameNames.length;
+    return {
+      ...baseMatch,
+      id: `930a9d0e-b4f4-4299-${String(index + 1).padStart(12, "0")}`,
+      status: "COMPLETED" as const,
+      game: {
+        ...baseMatch.game,
+        id: `4e145b05-1f8c-4b3f-${String(gameIndex + 1).padStart(12, "0")}`,
+        name: gameNames[gameIndex]!,
+      },
+    };
+  });
+  listMatches.mockImplementation((options: { status?: string }) =>
+    Promise.resolve(
+      options.status === "COMPLETED"
+        ? {
+            matches: completedMatches,
+            pagination: {
+              page: 1,
+              pageSize: 100,
+              totalItems: 20,
+              totalPages: 1,
+            },
+          }
+        : {
+            matches: [baseMatch],
+            pagination: {
+              page: 1,
+              pageSize: 100,
+              totalItems: 1,
+              totalPages: 1,
+            },
+          },
+    ),
+  );
+  render(<GameCalendarWorkspace />);
+  await screen.findByRole("button", { name: /Sky Team/ }, { timeout: 3_000 });
+
+  fireEvent.click(screen.getByRole("button", { name: "Generar resumen" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Resumen visual de partidas",
+  });
+  fireEvent.submit(
+    within(dialog)
+      .getByRole("button", { name: "Generar resumen" })
+      .closest("form")!,
+  );
+
+  expect(await within(dialog).findByText("Partidas jugadas: 20")).toBeVisible();
+  expect(within(dialog).getByText("Juegos jugados: 5")).toBeVisible();
+  expect(listMatches).toHaveBeenCalledWith(
+    expect.objectContaining({
+      status: "COMPLETED",
+      page: 1,
+      pageSize: 100,
+      startedFrom: expect.any(String),
+      startedBefore: expect.any(String),
+    }),
+  );
+  expect(within(dialog).getAllByLabelText("4 partidas")).toHaveLength(5);
+
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Ver detalle de juegos" }),
+  );
+  const harmoniesDetail = within(dialog).getByText("Harmonies", {
+    selector: "strong",
+  });
+  const harmoniesRow = harmoniesDetail.closest("li")!;
+  expect(harmoniesRow).toHaveTextContent("Harmonies · 4 partidas");
+  expect(
+    within(harmoniesRow).getByRole("link", { name: "Ver partidas →" }),
+  ).toHaveAttribute(
+    "href",
+    expect.stringMatching(
+      /^\/partidas\?historyGameId=.*&status=COMPLETED&rangeStart=\d{4}-\d{2}-\d{2}&rangeEnd=\d{4}-\d{2}-\d{2}$/,
+    ),
+  );
+});
+
+test("paginates visual summaries with more than sixteen different games", async () => {
+  const baseMatch = matchForToday();
+  const completedMatches = Array.from({ length: 17 }, (_, index) => ({
+    ...baseMatch,
+    id: `930a9d0e-b4f4-4299-${String(index + 1).padStart(12, "0")}`,
+    status: "COMPLETED" as const,
+    game: {
+      ...baseMatch.game,
+      id: `4e145b05-1f8c-4b3f-${String(index + 1).padStart(12, "0")}`,
+      name: `Juego ${String(index + 1).padStart(2, "0")}`,
+    },
+  }));
+  listMatches.mockImplementation((options: { status?: string }) =>
+    Promise.resolve({
+      matches: options.status === "COMPLETED" ? completedMatches : [baseMatch],
+      pagination: {
+        page: 1,
+        pageSize: 100,
+        totalItems: options.status === "COMPLETED" ? 17 : 1,
+        totalPages: 1,
+      },
+    }),
+  );
+  render(<GameCalendarWorkspace />);
+  await screen.findByRole("button", { name: /Sky Team/ }, { timeout: 3_000 });
+  fireEvent.click(screen.getByRole("button", { name: "Generar resumen" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Resumen visual de partidas",
+  });
+  fireEvent.submit(
+    within(dialog)
+      .getByRole("button", { name: "Generar resumen" })
+      .closest("form")!,
+  );
+
+  expect(await within(dialog).findByText("Página 1 de 2")).toBeVisible();
+  expect(within(dialog).getByText("Juego 16")).toBeVisible();
+  expect(within(dialog).queryByText("Juego 17")).toBeNull();
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: "Siguiente página del resumen",
+    }),
+  );
+  expect(within(dialog).getByText("Página 2 de 2")).toBeVisible();
+  expect(within(dialog).getByText("Juego 17")).toBeVisible();
+  expect(within(dialog).queryByText("Juego 01")).toBeNull();
+});
+
+test("limits a custom visual summary to one year", async () => {
+  render(<GameCalendarWorkspace />);
+  await screen.findByRole("button", { name: /Sky Team/ }, { timeout: 3_000 });
+  fireEvent.click(screen.getByRole("button", { name: "Generar resumen" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Resumen visual de partidas",
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Personalizado" }),
+  );
+  fireEvent.change(within(dialog).getByLabelText("Desde"), {
+    target: { value: "2025-01-01" },
+  });
+  const endInput = within(dialog).getByLabelText("Hasta");
+  expect(endInput).toHaveAttribute("max", "2025-12-31");
+  fireEvent.change(endInput, { target: { value: "2026-01-01" } });
+  fireEvent.submit(
+    within(dialog)
+      .getByRole("button", { name: "Generar resumen" })
+      .closest("form")!,
+  );
+
+  expect(
+    within(dialog).getByText(
+      "El rango personalizado puede abarcar máximo un año.",
+      { selector: "p" },
+    ),
+  ).toBeVisible();
+  expect(
+    listMatches.mock.calls.filter(
+      ([options]) => options.status === "COMPLETED",
+    ),
+  ).toHaveLength(0);
+});
+
 test("keeps anonymous visitors out of the personal calendar", async () => {
   getCurrentSession.mockRejectedValueOnce(
     new ApiRequestError(401, "AUTHENTICATION_REQUIRED"),

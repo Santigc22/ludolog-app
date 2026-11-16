@@ -8,6 +8,7 @@ import type { Match, MatchOutcome, MatchStatus } from "@ludoteca/contracts";
 import { getCurrentSession } from "../../lib/api/auth";
 import { ApiRequestError } from "../../lib/api/client";
 import { listMatches } from "../../lib/api/matches";
+import { MatchSummaryExport } from "./match-summary-export";
 
 type CalendarView = "month" | "week" | "day";
 type LoadState = "loading" | "ready" | "anonymous" | "error";
@@ -310,12 +311,15 @@ export function GameCalendarWorkspace() {
             mes.
           </p>
         </div>
-        <Link
-          className="primary-action link-action"
-          href={`/partidas?plannedDate=${dateKey(anchor)}`}
-        >
-          Planear partida
-        </Link>
+        <div className="calendar-heading-actions">
+          <MatchSummaryExport anchor={anchor} />
+          <Link
+            className="primary-action link-action"
+            href={`/partidas?plannedDate=${dateKey(anchor)}`}
+          >
+            Planear partida
+          </Link>
+        </div>
       </header>
 
       <div className="calendar-toolbar">

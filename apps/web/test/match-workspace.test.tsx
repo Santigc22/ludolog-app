@@ -362,6 +362,41 @@ test("opens and clears an exclusive match history for one game", async () => {
   ).toBeVisible();
 });
 
+test("opens a completed game history with the visual summary date range", async () => {
+  render(
+    <MatchWorkspace
+      initialHistoryGameId={gameId}
+      initialStatusFilter="COMPLETED"
+      initialRangeStart="2026-11-01"
+      initialRangeEnd="2026-11-30"
+    />,
+  );
+
+  expect(await screen.findByText(/Mostrando partidas entre/)).toHaveTextContent(
+    "2026-11-01 y 2026-11-30",
+  );
+  expect(screen.getByLabelText("Estado")).toHaveValue("COMPLETED");
+  await waitFor(() =>
+    expect(listMatches).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gameId,
+        status: "COMPLETED",
+        startedFrom: new Date(2026, 10, 1).toISOString(),
+        startedBefore: new Date(2026, 11, 1).toISOString(),
+      }),
+    ),
+  );
+
+  const callsBeforeClearing = listMatches.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Quitar rango" }));
+  await waitFor(() =>
+    expect(listMatches.mock.calls.length).toBeGreaterThan(callsBeforeClearing),
+  );
+  const clearedOptions = listMatches.mock.lastCall?.[0];
+  expect(clearedOptions).not.toHaveProperty("startedFrom");
+  expect(clearedOptions).not.toHaveProperty("startedBefore");
+});
+
 test("distinguishes match outcomes by color", async () => {
   listMatches.mockResolvedValueOnce({
     matches: [

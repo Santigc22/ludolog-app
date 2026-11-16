@@ -94,6 +94,22 @@ function localDayRange(value: string): {
   };
 }
 
+function localLinkedRange(startValue?: string, endValue?: string) {
+  if (!startValue || !endValue) return null;
+  const startRange = localDayRange(startValue);
+  const endRange = localDayRange(endValue);
+  if (!startRange.startedFrom || !endRange.startedBefore) return null;
+  if (new Date(startRange.startedFrom) >= new Date(endRange.startedBefore)) {
+    return null;
+  }
+  return {
+    startKey: startValue,
+    endKey: endValue,
+    startedFrom: startRange.startedFrom,
+    startedBefore: endRange.startedBefore,
+  };
+}
+
 function participantFromSession(
   session: CurrentSessionResponse,
   key: number,
@@ -146,12 +162,18 @@ export function MatchWorkspace({
   initialCopyId,
   initialHistoryGameId,
   initialPlannedDate,
+  initialStatusFilter,
+  initialRangeStart,
+  initialRangeEnd,
 }: {
   initialGameId?: string | undefined;
   initialEditionId?: string | undefined;
   initialCopyId?: string | undefined;
   initialHistoryGameId?: string | undefined;
   initialPlannedDate?: string | undefined;
+  initialStatusFilter?: MatchStatus | undefined;
+  initialRangeStart?: string | undefined;
+  initialRangeEnd?: string | undefined;
 }) {
   const initialPlanningDateTime = plannedLocalDateTime(initialPlannedDate);
   const keySequence = useRef(1);
@@ -180,8 +202,13 @@ export function MatchWorkspace({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [reload, setReload] = useState(0);
-  const [statusFilter, setStatusFilter] = useState<MatchStatus | "ALL">("ALL");
+  const [statusFilter, setStatusFilter] = useState<MatchStatus | "ALL">(
+    initialStatusFilter ?? "ALL",
+  );
   const [dateFilter, setDateFilter] = useState("");
+  const [linkedRangeFilter, setLinkedRangeFilter] = useState(() =>
+    localLinkedRange(initialRangeStart, initialRangeEnd),
+  );
   const [gameFilter, setGameFilter] = useState(initialHistoryGameId ?? "");
   const [fetchedHistoryGameName, setFetchedHistoryGameName] = useState<
     string | null
@@ -241,7 +268,12 @@ export function MatchWorkspace({
         pageSize: 12,
         gameId: gameFilter || undefined,
         status: statusFilter === "ALL" ? undefined : statusFilter,
-        ...localDayRange(dateFilter),
+        ...(linkedRangeFilter
+          ? {
+              startedFrom: linkedRangeFilter.startedFrom,
+              startedBefore: linkedRangeFilter.startedBefore,
+            }
+          : localDayRange(dateFilter)),
       }),
       listGames({ page: 1, pageSize: 100, sort: "name" }),
     ])
@@ -262,7 +294,15 @@ export function MatchWorkspace({
     return () => {
       active = false;
     };
-  }, [dateFilter, gameFilter, loadState, page, reload, statusFilter]);
+  }, [
+    dateFilter,
+    gameFilter,
+    linkedRangeFilter,
+    loadState,
+    page,
+    reload,
+    statusFilter,
+  ]);
 
   useEffect(() => {
     if (!gameFilter || listedHistoryGameName || loadState !== "ready") return;
@@ -348,6 +388,23 @@ export function MatchWorkspace({
     setPage(1);
     const url = new URL(window.location.href);
     url.searchParams.delete("historyGameId");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+  }
+
+  function clearLinkedRangeFilter() {
+    setLinkedRangeFilter(null);
+    setPage(1);
+    removeLinkedRangeFromUrl();
+  }
+
+  function removeLinkedRangeFromUrl() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("rangeStart");
+    url.searchParams.delete("rangeEnd");
     window.history.replaceState(
       window.history.state,
       "",
@@ -913,6 +970,8 @@ export function MatchWorkspace({
               value={dateFilter}
               onChange={(event) => {
                 setDateFilter(event.target.value);
+                if (linkedRangeFilter) removeLinkedRangeFromUrl();
+                setLinkedRangeFilter(null);
                 setPage(1);
               }}
             />
@@ -944,6 +1003,23 @@ export function MatchWorkspace({
             onClick={clearHistoryGameFilter}
           >
             Ver todas las partidas
+          </button>
+        </div>
+      ) : null}
+
+      {linkedRangeFilter ? (
+        <div className="match-game-filter-context" aria-live="polite">
+          <p>
+            Mostrando partidas entre{" "}
+            <strong>{linkedRangeFilter.startKey}</strong> y{" "}
+            <strong>{linkedRangeFilter.endKey}</strong>.
+          </p>
+          <button
+            className="text-filter-action"
+            type="button"
+            onClick={clearLinkedRangeFilter}
+          >
+            Quitar rango
           </button>
         </div>
       ) : null}
