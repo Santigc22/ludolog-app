@@ -1,10 +1,12 @@
 import {
   CreateMatchRequestSchema,
+  MatchAvailableCopiesQuerySchema,
   MatchIdParamsSchema,
   MatchListQuerySchema,
   UpdateMatchRequestSchema,
   type ErrorResponse,
   type MatchIdParams,
+  type MatchAvailableCopiesResponse,
   type MatchListResponse,
   type MatchResponse,
 } from "@ludoteca/contracts";
@@ -14,6 +16,7 @@ import { ApplicationError } from "../../errors/application-error.js";
 import {
   createMatchForUser,
   getMatchForUser,
+  listAvailableMatchCopiesForUser,
   listMatchesForUser,
   updateMatchForUser,
 } from "./match.service.js";
@@ -61,6 +64,27 @@ export const listMatches: RequestHandler<
     });
   }
   const result = await listMatchesForUser(userId(request), query.data);
+  response.setHeader("Cache-Control", "no-store");
+  response.status(200).json(result);
+};
+
+export const listAvailableMatchCopies: RequestHandler<
+  Record<string, never>,
+  MatchAvailableCopiesResponse | ErrorResponse
+> = async (request, response) => {
+  const query = MatchAvailableCopiesQuerySchema.safeParse(request.query);
+  if (!query.success) {
+    throw new ApplicationError({
+      code: "VALIDATION_ERROR",
+      message: "The query is invalid.",
+      statusCode: 400,
+      details: { fields: query.error.flatten().fieldErrors },
+    });
+  }
+  const result = await listAvailableMatchCopiesForUser(
+    userId(request),
+    query.data.gameId,
+  );
   response.setHeader("Cache-Control", "no-store");
   response.status(200).json(result);
 };

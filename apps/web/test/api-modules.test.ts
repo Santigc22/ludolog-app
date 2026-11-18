@@ -50,6 +50,7 @@ import {
 import {
   createMatch,
   getMatch,
+  listAvailableMatchCopies,
   listMatches,
   updateMatch,
 } from "../src/lib/api/matches";
@@ -368,6 +369,7 @@ describe("typed API modules", () => {
       startedFrom: "2026-11-13T05:00:00.000Z",
       startedBefore: "2026-11-14T05:00:00.000Z",
     });
+    await listAvailableMatchCopies(gameId);
     await getMatch("match with spaces");
     await createMatch({
       gameId,
@@ -381,6 +383,11 @@ describe("typed API modules", () => {
 
     expect(apiFetchMock).toHaveBeenCalledWith(
       "matches?page=2&pageSize=10&status=INCOMPLETE&startedFrom=2026-11-13T05%3A00%3A00.000Z&startedBefore=2026-11-14T05%3A00%3A00.000Z",
+      expect.anything(),
+      { cache: "no-store" },
+    );
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      `matches/available-copies?gameId=${gameId}`,
       expect.anything(),
       { cache: "no-store" },
     );

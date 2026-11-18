@@ -486,6 +486,74 @@ a {
   font-weight: 500;
   line-height: 1.45;
 }
+.game-search-field {
+  display: grid;
+  gap: 0.45rem;
+}
+.game-search-section {
+  display: grid;
+  gap: 0.45rem;
+}
+.game-search-section > small {
+  color: var(--muted);
+  line-height: 1.45;
+}
+.game-search-field > label {
+  color: inherit;
+  font: inherit;
+}
+.game-search-control {
+  position: relative;
+}
+.game-search-control > input {
+  width: 100%;
+}
+.game-search-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  left: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  background: var(--surface);
+  box-shadow: 0 14px 30px rgb(38 52 43 / 16%);
+}
+.game-search-popover > p {
+  margin: 0;
+  padding: 0.85rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+.game-search-popover ul {
+  max-height: 18rem;
+  margin: 0;
+  overflow-y: auto;
+  padding: 0.35rem;
+  list-style: none;
+}
+.game-search-popover li {
+  display: grid;
+  gap: 0.2rem;
+  border-radius: 0.45rem;
+  padding: 0.7rem;
+  cursor: pointer;
+}
+.game-search-popover li[aria-selected="true"] {
+  background: #edf3ee;
+}
+.game-search-popover li span {
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+.game-search-popover li small,
+.game-search-help {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
 .field-hint {
   color: #7b827d;
   font-size: 0.74rem;
@@ -829,15 +897,63 @@ a {
 }
 .pagination {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 1rem;
+  gap: 0.65rem;
   color: var(--muted);
   font-size: 0.85rem;
 }
 .pagination button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
+}
+.pagination-pages {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.35rem;
+}
+.pagination-page {
+  display: grid;
+  min-width: 2.45rem;
+  height: 2.45rem;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  padding: 0 0.55rem;
+  background: var(--surface);
+  color: var(--forest-dark);
+  cursor: pointer;
+  font-weight: 850;
+}
+.pagination-page:hover:not(:disabled),
+.pagination-page:focus-visible {
+  border-color: #96aa9e;
+  background: #edf3ee;
+}
+.pagination .pagination-page-current:disabled {
+  border-color: var(--forest);
+  background: var(--forest);
+  color: #fff;
+  cursor: default;
+  opacity: 1;
+}
+.pagination-ellipsis {
+  display: grid;
+  min-width: 1.5rem;
+  height: 2.45rem;
+  place-items: center;
+  color: var(--muted);
+  font-weight: 850;
+}
+.pagination-direction {
+  min-height: 2.45rem;
+  padding: 0.55rem 0.85rem;
+}
+.pagination-summary {
+  flex-basis: 100%;
+  text-align: center;
 }
 .back-link {
   width: fit-content;
@@ -1050,6 +1166,7 @@ a {
     border-color 160ms ease;
 }
 .game-card-cover {
+  position: relative;
   display: grid;
   height: 13rem;
   margin: -1.4rem -1.4rem 1.2rem;
@@ -1061,6 +1178,31 @@ a {
   font-size: 0.74rem;
   font-weight: 800;
   text-transform: uppercase;
+}
+.game-owned-indicator {
+  position: absolute;
+  z-index: 1;
+  top: 0.7rem;
+  right: 0.7rem;
+  display: inline-flex;
+  min-width: 2.25rem;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  border: 2px solid rgb(255 255 255 / 88%);
+  border-radius: 999px;
+  padding: 0 0.6rem;
+  background: #1f6b4f;
+  color: #fff;
+  box-shadow: 0 5px 16px rgb(27 72 54 / 32%);
+  font-size: 0.78rem;
+  font-weight: 900;
+  line-height: 1;
+  text-transform: none;
+}
+.game-owned-indicator > span {
+  font-size: 0.95rem;
 }
 .game-card-cover img {
   width: 100%;
@@ -1121,6 +1263,59 @@ a {
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+.game-owned-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  margin: 1rem 0;
+  border: 1px solid #9fc8b4;
+  border-radius: 0.75rem;
+  padding: 0.85rem;
+  background: #edf8f2;
+  color: #24533f;
+}
+.game-owned-summary-icon {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border-radius: 999px;
+  background: #1f6b4f;
+  color: #fff;
+  font-weight: 900;
+}
+.game-owned-summary strong {
+  display: block;
+  line-height: 1.35;
+}
+.game-owned-summary p {
+  margin: 0.2rem 0 0;
+  color: #466858;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.game-owned-summary ul {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.65rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.game-owned-summary li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.78rem;
+}
+.game-owned-summary a {
+  color: #155c41;
+  font-weight: 800;
+}
+.game-owned-summary li span {
+  color: #587365;
+  white-space: nowrap;
 }
 .media-upload {
   display: grid;

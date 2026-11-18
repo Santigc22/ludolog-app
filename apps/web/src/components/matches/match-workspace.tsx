@@ -8,18 +8,28 @@ import type {
   CopyDetail,
   CurrentSessionResponse,
   GameDetail,
-  GameSummary,
   Match,
+  MatchAvailableCopy,
   MatchOutcome,
   MatchStatus,
 } from "@ludoteca/contracts";
 
+import {
+  GameSearchField,
+  type GameSearchSelection,
+} from "../games/game-search-field";
+import { Pagination } from "../layout/pagination";
 import { ManagedImage } from "../media/managed-image";
 import { ApiRequestError } from "../../lib/api/client";
 import { getCurrentSession } from "../../lib/api/auth";
 import { getCopy } from "../../lib/api/copies";
-import { getGame, listGames } from "../../lib/api/games";
-import { createMatch, listMatches, updateMatch } from "../../lib/api/matches";
+import { getGame } from "../../lib/api/games";
+import {
+  createMatch,
+  listAvailableMatchCopies,
+  listMatches,
+  updateMatch,
+} from "../../lib/api/matches";
 
 type LoadState = "loading" | "ready" | "anonymous" | "error";
 type ParticipantDraft = {
@@ -156,6 +166,17 @@ function outcomeClassName(outcome: MatchOutcome) {
   return `match-outcome match-outcome-${outcome.toLowerCase().replace("_", "-")}`;
 }
 
+function availableCopyLabel(
+  copy: MatchAvailableCopy,
+  index: number,
+  total: number,
+) {
+  const identity = copy.alias ? `“${copy.alias}”` : "Sin alias";
+  const edition = copy.editionName ?? "Sin edición específica";
+  const prefix = total > 1 ? `Copia ${index + 1} · ` : "";
+  return `${prefix}${identity} · ${copy.collectionName} · ${edition}`;
+}
+
 export function MatchWorkspace({
   initialGameId,
   initialEditionId,
@@ -181,13 +202,22 @@ export function MatchWorkspace({
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [session, setSession] = useState<CurrentSessionResponse | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
-  const [games, setGames] = useState<GameSummary[]>([]);
   const [selectedGameId, setSelectedGameId] = useState(initialGameId ?? "");
   const [selectedGame, setSelectedGame] = useState<GameDetail | null>(null);
+  const [gameChoice, setGameChoice] = useState<GameSearchSelection | null>(
+    null,
+  );
   const [selectedEditionId, setSelectedEditionId] = useState(
     initialEditionId ?? "",
   );
   const [sourceCopy, setSourceCopy] = useState<CopyDetail | null>(null);
+  const [availableCopies, setAvailableCopies] = useState<MatchAvailableCopy[]>(
+    [],
+  );
+  const [selectedCopyId, setSelectedCopyId] = useState(initialCopyId ?? "");
+  const [copiesLoading, setCopiesLoading] = useState(
+    initialGameId !== undefined || initialCopyId !== undefined,
+  );
   const [participants, setParticipants] = useState<ParticipantDraft[]>([]);
   const [status, setStatus] = useState<MatchStatus>(
     initialPlanningDateTime ? "PLANNED" : "COMPLETED",
@@ -223,17 +253,46 @@ export function MatchWorkspace({
       : `${selectedGame.minPlayers}–${selectedGame.maxPlayers} participantes`
     : null;
 
-  const activeGameSummary = useMemo(
-    () => games.find(({ id }) => id === selectedGameId) ?? null,
-    [games, selectedGameId],
+  const historyGameName = gameFilter ? fetchedHistoryGameName : null;
+  const copyOptions = useMemo(() => {
+    const options = new Map(availableCopies.map((copy) => [copy.id, copy]));
+    if (sourceCopy && !options.has(sourceCopy.id)) {
+      const activeCollection = sourceCopy.collectionHistory.find(
+        ({ endedAt }) => endedAt === null,
+      );
+      options.set(sourceCopy.id, {
+        id: sourceCopy.id,
+        alias: sourceCopy.alias,
+        gameId: sourceCopy.game.id,
+        gameEditionId: sourceCopy.gameEditionId,
+        editionName:
+          sourceCopy.edition?.editionName ??
+          sourceCopy.edition?.editionNumber ??
+          null,
+        collectionId:
+          sourceCopy.currentCollectionId ??
+          activeCollection?.collectionId ??
+          "",
+        collectionName: activeCollection?.collectionName ?? "Tu ludoteca",
+      });
+    }
+    if (editing?.copy && !options.has(editing.copy.id)) {
+      options.set(editing.copy.id, {
+        id: editing.copy.id,
+        alias: editing.copy.alias,
+        gameId: editing.game.id,
+        gameEditionId: editing.edition?.id ?? null,
+        editionName: editing.edition?.name ?? null,
+        collectionId: editing.collection?.id ?? "",
+        collectionName: editing.collection?.name ?? "Ludoteca anterior",
+      });
+    }
+    return [...options.values()];
+  }, [availableCopies, editing, sourceCopy]);
+  const selectedCopy = useMemo(
+    () => copyOptions.find(({ id }) => id === selectedCopyId) ?? null,
+    [copyOptions, selectedCopyId],
   );
-  const listedHistoryGameName = useMemo(
-    () => games.find(({ id }) => id === gameFilter)?.name ?? null,
-    [gameFilter, games],
-  );
-  const historyGameName = gameFilter
-    ? (listedHistoryGameName ?? fetchedHistoryGameName)
-    : null;
 
   useEffect(() => {
     let active = true;
@@ -262,26 +321,30 @@ export function MatchWorkspace({
   useEffect(() => {
     if (loadState !== "ready") return;
     let active = true;
-    void Promise.all([
-      listMatches({
-        page,
-        pageSize: 12,
-        gameId: gameFilter || undefined,
-        status: statusFilter === "ALL" ? undefined : statusFilter,
-        ...(linkedRangeFilter
-          ? {
-              startedFrom: linkedRangeFilter.startedFrom,
-              startedBefore: linkedRangeFilter.startedBefore,
-            }
-          : localDayRange(dateFilter)),
-      }),
-      listGames({ page: 1, pageSize: 100, sort: "name" }),
-    ])
-      .then(([matchResponse, gameResponse]) => {
+    void listMatches({
+      page,
+      pageSize: 12,
+      gameId: gameFilter || undefined,
+      status: statusFilter === "ALL" ? undefined : statusFilter,
+      ...(linkedRangeFilter
+        ? {
+            startedFrom: linkedRangeFilter.startedFrom,
+            startedBefore: linkedRangeFilter.startedBefore,
+          }
+        : localDayRange(dateFilter)),
+    })
+      .then((matchResponse) => {
         if (!active) return;
+        const lastAvailablePage = Math.max(
+          1,
+          matchResponse.pagination.totalPages,
+        );
+        if (page > lastAvailablePage) {
+          setPage(lastAvailablePage);
+          return;
+        }
         setMatches(matchResponse.matches);
         setTotalPages(matchResponse.pagination.totalPages);
-        setGames(gameResponse.games);
       })
       .catch(() => {
         if (active) {
@@ -305,7 +368,7 @@ export function MatchWorkspace({
   ]);
 
   useEffect(() => {
-    if (!gameFilter || listedHistoryGameName || loadState !== "ready") return;
+    if (!gameFilter || fetchedHistoryGameName || loadState !== "ready") return;
     let active = true;
     void getGame(gameFilter)
       .then(({ game }) => {
@@ -317,20 +380,45 @@ export function MatchWorkspace({
     return () => {
       active = false;
     };
-  }, [gameFilter, listedHistoryGameName, loadState]);
+  }, [fetchedHistoryGameName, gameFilter, loadState]);
 
   useEffect(() => {
     if (!selectedGameId || loadState !== "ready") return;
     let active = true;
     void getGame(selectedGameId)
       .then(({ game }) => {
-        if (active) setSelectedGame(game);
+        if (!active) return;
+        setSelectedGame(game);
+        setGameChoice({ id: game.id, name: game.name });
       })
       .catch(() => {
         if (active) {
           setSelectedGame(null);
           setMessage({ kind: "error", text: "No pudimos abrir ese juego." });
         }
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadState, selectedGameId]);
+
+  useEffect(() => {
+    if (!selectedGameId || loadState !== "ready") return;
+    let active = true;
+    void listAvailableMatchCopies(selectedGameId)
+      .then(({ copies }) => {
+        if (!active) return;
+        setAvailableCopies(copies);
+        setCopiesLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAvailableCopies([]);
+        setCopiesLoading(false);
+        setMessage({
+          kind: "error",
+          text: "No pudimos consultar las copias disponibles para este juego.",
+        });
       });
     return () => {
       active = false;
@@ -345,6 +433,8 @@ export function MatchWorkspace({
         if (!active) return;
         setSourceCopy(copy);
         setSelectedGameId(copy.game.id);
+        setGameChoice({ id: copy.game.id, name: copy.game.name });
+        setSelectedCopyId(copy.id);
         setSelectedEditionId(copy.gameEditionId ?? "");
       })
       .catch(() => {
@@ -418,10 +508,31 @@ export function MatchWorkspace({
     const nextGameId = preserveInitialContext
       ? (initialGameId ?? sourceCopy?.game.id ?? "")
       : "";
+    const gameChanged = selectedGameId !== nextGameId;
     setEditing(null);
     setCompletingPlanned(false);
     setStatus("COMPLETED");
     setSelectedGameId(nextGameId);
+    setGameChoice(
+      nextGameId
+        ? sourceCopy
+          ? { id: sourceCopy.game.id, name: sourceCopy.game.name }
+          : selectedGame?.id === nextGameId
+            ? { id: selectedGame.id, name: selectedGame.name }
+            : gameChoice?.id === nextGameId
+              ? gameChoice
+              : null
+        : null,
+    );
+    setSelectedCopyId(
+      preserveInitialContext ? (sourceCopy?.id ?? initialCopyId ?? "") : "",
+    );
+    if (gameChanged) {
+      setAvailableCopies([]);
+      setCopiesLoading(Boolean(nextGameId));
+    } else {
+      setCopiesLoading(false);
+    }
     if (!nextGameId) setSelectedGame(null);
     setSelectedEditionId(
       preserveInitialContext
@@ -466,12 +577,21 @@ export function MatchWorkspace({
     match: Match,
     { registerResult = false }: { registerResult?: boolean } = {},
   ) {
+    const gameChanged = selectedGameId !== match.game.id;
     closeDetail();
     setEditing(match);
     setCompletingPlanned(registerResult);
     setShowForm(true);
     setMessage(null);
     setSelectedGameId(match.game.id);
+    setGameChoice({ id: match.game.id, name: match.game.name });
+    setSelectedCopyId(match.copy?.id ?? "");
+    if (gameChanged) {
+      setAvailableCopies([]);
+      setCopiesLoading(true);
+    } else {
+      setCopiesLoading(false);
+    }
     setSelectedEditionId(match.edition?.id ?? "");
     setSourceCopy(null);
     setStatus(registerResult ? "COMPLETED" : match.status);
@@ -505,6 +625,7 @@ export function MatchWorkspace({
             : null,
     }));
     const common = {
+      copyId: selectedCopyId || null,
       status,
       visibility: String(form.get("visibility")) as "PRIVATE" | "PUBLIC",
       startedAt: new Date(String(form.get("startedAt"))).toISOString(),
@@ -531,7 +652,6 @@ export function MatchWorkspace({
         await createMatch({
           gameId: selectedGame.id,
           gameEditionId: selectedEditionId || null,
-          copyId: sourceCopy?.id ?? null,
           ...common,
         });
         setMessage({
@@ -656,49 +776,86 @@ export function MatchWorkspace({
             </h2>
           </div>
 
-          <label>
-            Juego
-            <select
-              value={selectedGameId}
+          <div className="game-search-section">
+            <GameSearchField
+              label="Juego"
+              value={gameChoice}
               disabled={editing !== null || sourceCopy !== null}
-              required
-              onChange={(event) => {
-                setSelectedGameId(event.target.value);
+              onChange={(game) => {
+                setGameChoice(game);
+                setSelectedGameId(game?.id ?? "");
                 setSelectedGame(null);
                 setSelectedEditionId("");
+                setSelectedCopyId("");
+                setSourceCopy(null);
+                setAvailableCopies([]);
+                setCopiesLoading(game !== null);
               }}
-            >
-              <option value="" disabled>
-                Selecciona un juego
-              </option>
-              {games.map((game) => (
-                <option key={game.id} value={game.id}>
-                  {game.name}
-                </option>
-              ))}
-              {activeGameSummary === null && selectedGame ? (
-                <option value={selectedGame.id}>{selectedGame.name}</option>
-              ) : null}
-            </select>
+            />
             {sourceCopy ? (
               <small>
-                Vinculada a la copia{" "}
-                {sourceCopy.alias ? `“${sourceCopy.alias}”` : "seleccionada"}
-                {sourceCopy.currentCollectionId ? " de tu ludoteca" : ""}.
+                La copia de origen quedó preseleccionada:{" "}
+                {sourceCopy.alias ? `“${sourceCopy.alias}”` : "seleccionada"}.
+                Puedes cambiarla o quitar la vinculación.
               </small>
             ) : (
               <small>
                 No necesitas tener una copia para registrar la partida.
               </small>
             )}
-          </label>
+          </div>
+
+          {selectedGame ? (
+            <label>
+              Copia utilizada (opcional)
+              <select
+                value={selectedCopyId}
+                disabled={copiesLoading}
+                onChange={(event) => {
+                  const copyId = event.target.value;
+                  setSelectedCopyId(copyId);
+                  const copy = copyOptions.find(({ id }) => id === copyId);
+                  if (copy) {
+                    setSelectedEditionId(copy.gameEditionId ?? "");
+                  } else {
+                    setSelectedEditionId(
+                      editing?.edition?.id ??
+                        sourceCopy?.gameEditionId ??
+                        initialEditionId ??
+                        "",
+                    );
+                  }
+                }}
+              >
+                <option value="">
+                  {copiesLoading
+                    ? "Buscando copias…"
+                    : "No vincular a una copia"}
+                </option>
+                {copyOptions.map((copy, index) => (
+                  <option key={copy.id} value={copy.id}>
+                    {availableCopyLabel(copy, index, copyOptions.length)}
+                  </option>
+                ))}
+              </select>
+              <small>
+                {copiesLoading
+                  ? "Estamos buscando copias de este juego en tus ludotecas."
+                  : copyOptions.length === 0
+                    ? "No encontramos copias activas de este juego en tus ludotecas."
+                    : selectedCopy
+                      ? `Se vinculará con ${selectedCopy.collectionName}${selectedCopy.editionName ? ` · ${selectedCopy.editionName}` : ""}.`
+                      : `${copyOptions.length} ${copyOptions.length === 1 ? "copia disponible" : "copias disponibles"}. La vinculación es opcional.`}
+              </small>
+            </label>
+          ) : null}
 
           {selectedGame ? (
             <label>
               Edición utilizada (opcional)
               <select
                 value={selectedEditionId}
-                disabled={editing !== null || sourceCopy !== null}
+                disabled={editing !== null || selectedCopyId !== ""}
                 onChange={(event) => setSelectedEditionId(event.target.value)}
               >
                 <option value="">Sin edición específica</option>
@@ -707,6 +864,14 @@ export function MatchWorkspace({
                     {editionLabel(edition)}
                   </option>
                 ))}
+                {selectedCopy?.gameEditionId &&
+                !selectedGame.editions.some(
+                  ({ id }) => id === selectedCopy.gameEditionId,
+                ) ? (
+                  <option value={selectedCopy.gameEditionId}>
+                    {selectedCopy.editionName ?? "Edición de la copia"}
+                  </option>
+                ) : null}
               </select>
             </label>
           ) : null}
@@ -1168,29 +1333,12 @@ export function MatchWorkspace({
         </div>
       )}
 
-      {totalPages > 1 ? (
-        <div className="pagination-actions">
-          <button
-            className="secondary-action"
-            type="button"
-            disabled={page <= 1}
-            onClick={() => setPage((value) => value - 1)}
-          >
-            Anterior
-          </button>
-          <span>
-            Página {page} de {totalPages}
-          </span>
-          <button
-            className="secondary-action"
-            type="button"
-            disabled={page >= totalPages}
-            onClick={() => setPage((value) => value + 1)}
-          >
-            Siguiente
-          </button>
-        </div>
-      ) : null}
+      <Pagination
+        currentPage={page}
+        totalPages={totalPages}
+        ariaLabel="Paginación de partidas"
+        onPageChange={setPage}
+      />
 
       {detailMatch ? (
         <dialog

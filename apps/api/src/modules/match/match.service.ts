@@ -1,4 +1,5 @@
 import type {
+  MatchAvailableCopiesResponse,
   MatchListQuery,
   MatchListResponse,
   MatchResponse,
@@ -9,6 +10,7 @@ import type {
 import { ApplicationError } from "../../errors/application-error.js";
 import {
   createMatch,
+  findAvailableCopiesForMatch,
   findMatch,
   findMatches,
   updateMatch,
@@ -68,6 +70,13 @@ export function listMatchesForUser(
   return findMatches(userId, query);
 }
 
+export function listAvailableMatchCopiesForUser(
+  userId: string,
+  gameId: string,
+): Promise<MatchAvailableCopiesResponse> {
+  return findAvailableCopiesForMatch(userId, gameId);
+}
+
 export async function getMatchForUser(
   matchId: string,
   userId: string,
@@ -94,6 +103,13 @@ export async function updateMatchForUser(
     throw new ApplicationError({
       code: "MATCH_NOT_FOUND",
       message: "The match does not exist.",
+      statusCode: 404,
+    });
+  }
+  if (result.kind === "copy_not_found") {
+    throw new ApplicationError({
+      code: "COPY_NOT_FOUND",
+      message: "The copy is not active or accessible for this match.",
       statusCode: 404,
     });
   }

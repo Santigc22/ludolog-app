@@ -1,5 +1,6 @@
 import {
   CreateMatchRequestSchema,
+  MatchAvailableCopiesResponseSchema,
   MatchListResponseSchema,
   MatchResponseSchema,
   UpdateMatchRequestSchema,
@@ -24,6 +25,15 @@ export function listMatches(options?: Partial<MatchListQuery>) {
   return apiFetch(`matches?${query}`, MatchListResponseSchema, {
     cache: "no-store",
   });
+}
+
+export function listAvailableMatchCopies(gameId: string) {
+  const query = new URLSearchParams({ gameId });
+  return apiFetch(
+    `matches/available-copies?${query}`,
+    MatchAvailableCopiesResponseSchema,
+    { cache: "no-store" },
+  );
 }
 
 export function getMatch(matchId: string) {

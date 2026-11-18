@@ -1,5 +1,6 @@
 import type {
   Match,
+  MatchAvailableCopiesResponse,
   MatchListQuery,
   MatchListResponse,
   MatchOutcome,
@@ -52,6 +53,17 @@ type MatchValidationRow = Readonly<{
   min_players: number;
   max_players: number;
   status_code: Match["status"];
+  copy_id: string | null;
+}>;
+
+type AccessibleCopyRow = Readonly<{
+  id: string;
+  alias: string | null;
+  game_id: string;
+  game_edition_id: string | null;
+  edition_name: string | null;
+  collection_id: string;
+  collection_name: string;
 }>;
 
 export type CreateMatchResult =
@@ -65,6 +77,7 @@ export type CreateMatchResult =
 
 export type UpdateMatchResult =
   | Readonly<{ kind: "match_not_found" }>
+  | Readonly<{ kind: "copy_not_found" }>
   | Readonly<{ kind: "participant_range"; minimum: number; maximum: number }>
   | Readonly<{ kind: "participant_user_not_found" }>
   | Readonly<{ kind: "final_outcome_not_allowed" }>
@@ -219,6 +232,35 @@ async function rollback<T>(client: PoolClient, result: T): Promise<T> {
   return result;
 }
 
+async function findAccessibleCopy(
+  client: Pick<PoolClient, "query">,
+  copyId: string,
+  gameId: string,
+  userId: string,
+): Promise<AccessibleCopyRow | null> {
+  const result = await client.query<AccessibleCopyRow>(
+    `SELECT copies.id, copies.alias, copies.game_id,
+            copies.game_edition_id,
+            COALESCE(game_editions.edition_name, game_editions.edition_number)
+              AS edition_name,
+            collections.id AS collection_id,
+            collections.name AS collection_name
+     FROM copies
+     INNER JOIN collections
+       ON collections.id = copies.current_collection_id
+      AND collections.status_code = 'ACTIVE'
+     INNER JOIN collection_members
+       ON collection_members.collection_id = collections.id
+      AND collection_members.user_id = $3
+     LEFT JOIN game_editions ON game_editions.id = copies.game_edition_id
+     WHERE copies.id = $1
+       AND copies.game_id = $2
+       AND copies.lifecycle_code = 'ACTIVE'`,
+    [copyId, gameId, userId],
+  );
+  return result.rows[0] ?? null;
+}
+
 export async function createMatch(
   userId: string,
   input: NormalizedCreateMatchRequest,
@@ -265,30 +307,13 @@ export async function createMatch(
     let collectionId: string | null = null;
     let editionId = input.gameEditionId ?? null;
     if (input.copyId != null) {
-      const copy = await client.query<{
-        game_edition_id: string | null;
-        collection_id: string;
-      }>(
-        `SELECT copies.game_edition_id,
-                authorized_collection.collection_id
-         FROM copies
-         INNER JOIN LATERAL (
-           SELECT copy_collection_history.collection_id
-           FROM copy_collection_history
-           WHERE copy_collection_history.copy_id = copies.id
-           ORDER BY (copy_collection_history.ended_at IS NULL) DESC,
-                    copy_collection_history.started_at DESC,
-                    copy_collection_history.id DESC
-           LIMIT 1
-         ) AS authorized_collection ON true
-         INNER JOIN collection_members
-           ON collection_members.collection_id = authorized_collection.collection_id
-          AND collection_members.user_id = $3
-         WHERE copies.id = $1 AND copies.game_id = $2`,
-        [input.copyId, input.gameId, userId],
+      const accessibleCopy = await findAccessibleCopy(
+        client,
+        input.copyId,
+        input.gameId,
+        userId,
       );
-      const accessibleCopy = copy.rows[0];
-      if (accessibleCopy === undefined) {
+      if (accessibleCopy === null) {
         return rollback(client, { kind: "copy_not_found" } as const);
       }
       if (
@@ -432,6 +457,44 @@ export async function findMatch(
   return findMatchWithClient(databasePool, matchId, userId);
 }
 
+export async function findAvailableCopiesForMatch(
+  userId: string,
+  gameId: string,
+): Promise<MatchAvailableCopiesResponse> {
+  const result = await databasePool.query<AccessibleCopyRow>(
+    `SELECT copies.id, copies.alias, copies.game_id,
+            copies.game_edition_id,
+            COALESCE(game_editions.edition_name, game_editions.edition_number)
+              AS edition_name,
+            collections.id AS collection_id,
+            collections.name AS collection_name
+     FROM copies
+     INNER JOIN collections
+       ON collections.id = copies.current_collection_id
+      AND collections.status_code = 'ACTIVE'
+     INNER JOIN collection_members
+       ON collection_members.collection_id = collections.id
+      AND collection_members.user_id = $1
+     LEFT JOIN game_editions ON game_editions.id = copies.game_edition_id
+     WHERE copies.game_id = $2
+       AND copies.lifecycle_code = 'ACTIVE'
+     ORDER BY collections.name, copies.alias NULLS LAST,
+              copies.created_at, copies.id`,
+    [userId, gameId],
+  );
+  return {
+    copies: result.rows.map((copy) => ({
+      id: copy.id,
+      alias: copy.alias,
+      gameId: copy.game_id,
+      gameEditionId: copy.game_edition_id,
+      editionName: copy.edition_name,
+      collectionId: copy.collection_id,
+      collectionName: copy.collection_name,
+    })),
+  };
+}
+
 export async function updateMatch(
   matchId: string,
   userId: string,
@@ -442,7 +505,7 @@ export async function updateMatch(
     await client.query("BEGIN");
     const locked = await client.query<MatchValidationRow>(
       `SELECT matches.id, matches.game_id, games.min_players,
-              games.max_players, matches.status_code
+              games.max_players, matches.status_code, matches.copy_id
        FROM matches
        INNER JOIN games ON games.id = matches.game_id
        WHERE matches.id = $1 AND matches.created_by_user_id = $2
@@ -502,6 +565,30 @@ export async function updateMatch(
 
     const assignments: string[] = [];
     const values: unknown[] = [];
+    if (Object.hasOwn(input, "copyId")) {
+      if (input.copyId == null) {
+        values.push(null);
+        assignments.push(`copy_id = $${values.length}`);
+        values.push(null);
+        assignments.push(`collection_id = $${values.length}`);
+      } else if (input.copyId !== current.copy_id) {
+        const accessibleCopy = await findAccessibleCopy(
+          client,
+          input.copyId!,
+          current.game_id,
+          userId,
+        );
+        if (accessibleCopy === null) {
+          return rollback(client, { kind: "copy_not_found" } as const);
+        }
+        values.push(accessibleCopy.id);
+        assignments.push(`copy_id = $${values.length}`);
+        values.push(accessibleCopy.collection_id);
+        assignments.push(`collection_id = $${values.length}`);
+        values.push(accessibleCopy.game_edition_id);
+        assignments.push(`game_edition_id = $${values.length}`);
+      }
+    }
     const fields = [
       ["status", "status_code"],
       ["visibility", "visibility_code"],

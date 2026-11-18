@@ -26,6 +26,8 @@ import {
   MoveCopyRequestSchema,
   CreateMatchRequestSchema,
   MatchListQuerySchema,
+  MatchAvailableCopiesQuerySchema,
+  MatchAvailableCopiesResponseSchema,
   UpdateMatchRequestSchema,
   PaginationQuerySchema,
   RegisterRequestSchema,
@@ -208,6 +210,31 @@ test("validates ordered match history date boundaries", () => {
       startedBefore: "2026-11-13T05:00:00.000Z",
     }).success,
   ).toBe(false);
+});
+
+test("validates match copy selection for creation, editing and discovery", () => {
+  const gameId = "4e145b05-1f8c-4b3f-a535-3c474bb55e95";
+  const copyId = "4099076c-4899-465e-88b9-0471353dc663";
+  expect(UpdateMatchRequestSchema.parse({ copyId })).toEqual({ copyId });
+  expect(UpdateMatchRequestSchema.parse({ copyId: null })).toEqual({
+    copyId: null,
+  });
+  expect(MatchAvailableCopiesQuerySchema.parse({ gameId })).toEqual({ gameId });
+  expect(
+    MatchAvailableCopiesResponseSchema.safeParse({
+      copies: [
+        {
+          id: copyId,
+          alias: "Deluxe de casa",
+          gameId,
+          gameEditionId: null,
+          editionName: null,
+          collectionId: "d3aa6f94-c096-486b-9104-e26eb265a7c0",
+          collectionName: "Ludoteca familiar",
+        },
+      ],
+    }).success,
+  ).toBe(true);
 });
 
 test("keeps planned matches free of outcomes and scores", () => {
@@ -501,6 +528,7 @@ test("normalizes game list queries and validates visible summaries", () => {
           visibility: "PUBLIC",
           moderationStatus: "APPROVED",
           isOwnedByViewer: false,
+          ownedCopyCount: 0,
           createdAt: "2026-09-21T20:00:00.000Z",
           updatedAt: "2026-09-21T20:00:00.000Z",
         },
@@ -545,6 +573,7 @@ test("validates game detail parameters and editions", () => {
         visibility: "PUBLIC",
         moderationStatus: "APPROVED",
         isOwnedByViewer: false,
+        ownedCopyCount: 2,
         canManageCatalog: false,
         createdAt: "2026-09-21T20:00:00.000Z",
         updatedAt: "2026-09-21T20:00:00.000Z",
@@ -562,6 +591,13 @@ test("validates game detail parameters and editions", () => {
             moderationStatus: "APPROVED",
             isOwnedByViewer: false,
             createdAt: "2026-09-21T20:00:00.000Z",
+          },
+        ],
+        ownedCollections: [
+          {
+            id: "d3aa6f94-c096-486b-9104-e26eb265a7c0",
+            name: "Juegos de mesa",
+            copyCount: 2,
           },
         ],
       },

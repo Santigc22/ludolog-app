@@ -16,6 +16,8 @@ import type {
 } from "@ludoteca/contracts";
 
 import { AutocompleteInput } from "../forms/tag-autocomplete";
+import { GameSearchField } from "../games/game-search-field";
+import { Pagination } from "../layout/pagination";
 import { ManagedImage } from "../media/managed-image";
 import { ApiRequestError } from "../../lib/api/client";
 import { listCollections } from "../../lib/api/collections";
@@ -27,11 +29,7 @@ import {
   moveCopy,
   updateCopy,
 } from "../../lib/api/copies";
-import {
-  getGame,
-  listGames,
-  listGameTaxonomyOptions,
-} from "../../lib/api/games";
+import { getGame, listGameTaxonomyOptions } from "../../lib/api/games";
 
 type CopyCondition = Copy["condition"];
 type LoadState = "loading" | "ready" | "error";
@@ -107,10 +105,11 @@ export function CopyInventoryWorkspace({
   onGameCountChange?: (difference: number) => void;
 }) {
   const detailDialog = useRef<HTMLDialogElement>(null);
+  const gameSelectionRef = useRef<string | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [copies, setCopies] = useState<CopyListItem[]>([]);
   const [selected, setSelected] = useState<CopyDetail | null>(null);
-  const [games, setGames] = useState<GameSummary[]>([]);
+  const [gameChoice, setGameChoice] = useState<GameSummary | null>(null);
   const [selectedGame, setSelectedGame] = useState<GameDetail | null>(null);
   const [proposeEdition, setProposeEdition] = useState(false);
   const [editGame, setEditGame] = useState<GameDetail | null>(null);
@@ -135,6 +134,8 @@ export function CopyInventoryWorkspace({
   const [draftMinPlayers, setDraftMinPlayers] = useState("");
   const [draftMaxPlayers, setDraftMaxPlayers] = useState("");
   const [filterError, setFilterError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
   const [totalItems, setTotalItems] = useState(0);
   const [taxonomyOptions, setTaxonomyOptions] =
     useState<GameTaxonomyOptionsResponse>(emptyTaxonomyOptions);
@@ -158,6 +159,8 @@ export function CopyInventoryWorkspace({
   useEffect(() => {
     let active = true;
     void listCopies(collection.id, {
+      page,
+      pageSize: 12,
       lifecycle,
       q: query || undefined,
       mechanic: mechanic || undefined,
@@ -167,7 +170,13 @@ export function CopyInventoryWorkspace({
     })
       .then((response) => {
         if (!active) return;
+        const lastAvailablePage = Math.max(1, response.pagination.totalPages);
+        if (page > lastAvailablePage) {
+          setPage(lastAvailablePage);
+          return;
+        }
         setCopies(response.copies);
+        setTotalPages(response.pagination.totalPages);
         setTotalItems(response.pagination.totalItems);
         setLoadState("ready");
       })
@@ -182,21 +191,10 @@ export function CopyInventoryWorkspace({
     maxPlayers,
     mechanic,
     minPlayers,
+    page,
     query,
     reload,
   ]);
-
-  useEffect(() => {
-    if (!showCreate || games.length > 0) return;
-    void listGames({ page: 1, pageSize: 100, sort: "name" })
-      .then((response) => setGames(response.games))
-      .catch(() =>
-        setMessage({
-          kind: "error",
-          text: "No pudimos cargar los juegos visibles.",
-        }),
-      );
-  }, [games.length, showCreate]);
 
   useEffect(() => {
     const dialog = detailDialog.current;
@@ -260,13 +258,17 @@ export function CopyInventoryWorkspace({
     }
   }
 
-  async function handleGameChange(gameId: string) {
+  async function handleGameChange(game: GameSummary | null) {
+    gameSelectionRef.current = game?.id ?? null;
+    setGameChoice(game);
     setSelectedGame(null);
     setProposeEdition(false);
-    if (!gameId) return;
+    if (game === null) return;
     try {
-      setSelectedGame((await getGame(gameId)).game);
+      const detail = (await getGame(game.id)).game;
+      if (gameSelectionRef.current === game.id) setSelectedGame(detail);
     } catch {
+      if (gameSelectionRef.current !== game.id) return;
       setMessage({
         kind: "error",
         text: "No pudimos cargar las ediciones del juego.",
@@ -306,6 +308,8 @@ export function CopyInventoryWorkspace({
         notes: String(form.get("notes") ?? "").trim() || null,
       });
       formElement.reset();
+      gameSelectionRef.current = null;
+      setGameChoice(null);
       setSelectedGame(null);
       setProposeEdition(false);
       setShowCreate(false);
@@ -493,6 +497,7 @@ export function CopyInventoryWorkspace({
     }
     setFilterError(null);
     setLoadState("loading");
+    setPage(1);
     setQuery(draftQuery.trim());
     setMechanic(draftMechanic.trim());
     setCategory(draftCategory.trim());
@@ -513,6 +518,7 @@ export function CopyInventoryWorkspace({
     setMinPlayers(undefined);
     setMaxPlayers(undefined);
     setFilterError(null);
+    setPage(1);
     setLoadState("loading");
     setReload((value) => value + 1);
   }
@@ -532,7 +538,13 @@ export function CopyInventoryWorkspace({
           <button
             className="primary-action"
             type="button"
-            onClick={() => setShowCreate((value) => !value)}
+            onClick={() => {
+              gameSelectionRef.current = null;
+              setShowCreate((value) => !value);
+              setGameChoice(null);
+              setSelectedGame(null);
+              setProposeEdition(false);
+            }}
           >
             {showCreate ? "Cancelar" : "Registrar copia"}
           </button>
@@ -542,24 +554,12 @@ export function CopyInventoryWorkspace({
       {showCreate ? (
         <form className="copy-form stack-form" onSubmit={handleCreate}>
           <h3>Nueva copia</h3>
-          <label>
-            Juego visible
-            <select
-              name="gameId"
-              required
-              defaultValue=""
-              onChange={(event) => void handleGameChange(event.target.value)}
-            >
-              <option value="" disabled>
-                Selecciona un juego
-              </option>
-              {games.map((game) => (
-                <option key={game.id} value={game.id}>
-                  {game.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <GameSearchField
+            label="Buscar juego"
+            name="gameId"
+            value={gameChoice}
+            onChange={(game) => void handleGameChange(game)}
+          />
           <label>
             Edición del juego seleccionado
             <select
@@ -754,6 +754,7 @@ export function CopyInventoryWorkspace({
             value={lifecycle}
             onChange={(event) => {
               setLoadState("loading");
+              setPage(1);
               setLifecycle(event.target.value as "ACTIVE" | "EXITED" | "ALL");
             }}
           >
@@ -906,6 +907,18 @@ export function CopyInventoryWorkspace({
             );
           })}
         </div>
+      ) : null}
+
+      {loadState === "ready" ? (
+        <Pagination
+          currentPage={page}
+          totalPages={totalPages}
+          ariaLabel="Paginación de juegos en la ludoteca"
+          onPageChange={(nextPage) => {
+            setLoadState("loading");
+            setPage(nextPage);
+          }}
+        />
       ) : null}
 
       {selected ? (

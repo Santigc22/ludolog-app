@@ -14,6 +14,7 @@ import type {
 import { TagAutocomplete } from "../forms/tag-autocomplete";
 import { ManagedImage } from "../media/managed-image";
 import { ApiRequestError } from "../../lib/api/client";
+import { markCatalogStale } from "../../lib/catalog-state";
 import { listCollections } from "../../lib/api/collections";
 import { createCopy } from "../../lib/api/copies";
 import {
@@ -74,7 +75,13 @@ function editionMetadata(edition: GameDetail["editions"][number]) {
     .join(" · ");
 }
 
-export function GameDetailWorkspace({ gameId }: { gameId: string }) {
+export function GameDetailWorkspace({
+  gameId,
+  catalogReturnTo = "/catalogo",
+}: {
+  gameId: string;
+  catalogReturnTo?: string | undefined;
+}) {
   const [viewState, setViewState] = useState<ViewState>("loading");
   const [game, setGame] = useState<GameDetail | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -182,11 +189,13 @@ export function GameDetailWorkspace({ gameId }: { gameId: string }) {
         alias: String(form.get("alias") ?? "").trim() || null,
         notes: String(form.get("notes") ?? "").trim() || null,
       });
+      markCatalogStale();
       setCreatedCollectionId(collectionId);
       setCopyMessage({
         kind: "success",
         text: "La copia quedó registrada en tu ludoteca.",
       });
+      setReload((value) => value + 1);
     } catch (error) {
       setCopyMessage({
         kind: "error",
@@ -209,6 +218,7 @@ export function GameDetailWorkspace({ gameId }: { gameId: string }) {
       const response = await submitGameForModeration(gameId, {
         note: note.trim() || null,
       });
+      markCatalogStale();
       setGame((current) =>
         current === null
           ? current
@@ -250,6 +260,7 @@ export function GameDetailWorkspace({ gameId }: { gameId: string }) {
     setCoverMessage(null);
     try {
       const response = await uploadGameCover(gameId, file);
+      markCatalogStale();
       setGame((current) =>
         current ? { ...current, coverMediaId: response.coverMediaId } : current,
       );
@@ -298,6 +309,7 @@ export function GameDetailWorkspace({ gameId }: { gameId: string }) {
           .map((category) => category.trim())
           .filter(Boolean),
       });
+      markCatalogStale();
       setGame(response.game);
       setShowCatalogEditor(false);
       setCatalogUpdateMessage({
@@ -332,7 +344,7 @@ export function GameDetailWorkspace({ gameId }: { gameId: string }) {
         <p className="lead">
           Puede que no exista o que no tengas permiso para verlo.
         </p>
-        <Link className="primary-action link-action" href="/catalogo">
+        <Link className="primary-action link-action" href={catalogReturnTo}>
           Volver al catálogo
         </Link>
       </section>
@@ -366,7 +378,7 @@ export function GameDetailWorkspace({ gameId }: { gameId: string }) {
 
   return (
     <section className="game-detail-workspace">
-      <Link className="back-link" href="/catalogo">
+      <Link className="back-link" href={catalogReturnTo}>
         ← Volver al catálogo
       </Link>
       <div className="game-detail-grid">
@@ -390,6 +402,37 @@ export function GameDetailWorkspace({ gameId }: { gameId: string }) {
           </div>
           <h1>{game.name}</h1>
           <p>{game.description ?? "Sin descripción disponible."}</p>
+          {game.ownedCopyCount > 0 ? (
+            <div className="game-owned-summary" role="status">
+              <span className="game-owned-summary-icon" aria-hidden="true">
+                ✓
+              </span>
+              <div>
+                <strong>Ya está en tus ludotecas</strong>
+                <p>
+                  Tienes {game.ownedCopyCount}{" "}
+                  {game.ownedCopyCount === 1 ? "copia" : "copias"} en{" "}
+                  {game.ownedCollections.length === 1
+                    ? "una ludoteca"
+                    : `${game.ownedCollections.length} ludotecas`}
+                  .
+                </p>
+                <ul>
+                  {game.ownedCollections.map((collection) => (
+                    <li key={collection.id}>
+                      <Link href={`/ludotecas/${collection.id}`}>
+                        {collection.name}
+                      </Link>
+                      <span>
+                        {collection.copyCount}{" "}
+                        {collection.copyCount === 1 ? "copia" : "copias"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ) : null}
           <dl>
             <div>
               <dt>Jugadores</dt>

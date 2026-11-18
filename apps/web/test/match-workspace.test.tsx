@@ -12,6 +12,7 @@ import { ApiRequestError } from "../src/lib/api/client";
 
 const getCurrentSession = vi.fn();
 const listMatches = vi.fn();
+const listAvailableMatchCopies = vi.fn();
 const createMatch = vi.fn();
 const updateMatch = vi.fn();
 const listGames = vi.fn();
@@ -24,6 +25,8 @@ vi.mock("../src/lib/api/auth", () => ({
 }));
 vi.mock("../src/lib/api/matches", () => ({
   listMatches: (...arguments_: unknown[]) => listMatches(...arguments_),
+  listAvailableMatchCopies: (...arguments_: unknown[]) =>
+    listAvailableMatchCopies(...arguments_),
   createMatch: (...arguments_: unknown[]) => createMatch(...arguments_),
   updateMatch: (...arguments_: unknown[]) => updateMatch(...arguments_),
 }));
@@ -126,8 +129,28 @@ beforeEach(() => {
     matches: [recordedMatch],
     pagination: { page: 1, pageSize: 12, totalItems: 1, totalPages: 1 },
   });
+  listAvailableMatchCopies.mockResolvedValue({ copies: [] });
   createMatch.mockResolvedValue({ match: recordedMatch });
   updateMatch.mockResolvedValue({ match: recordedMatch });
+});
+
+test("navigates directly to a numbered matches page", async () => {
+  listMatches.mockResolvedValue({
+    matches: [recordedMatch],
+    pagination: { page: 1, pageSize: 12, totalItems: 1_200, totalPages: 100 },
+  });
+
+  render(<MatchWorkspace />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ir a la página 4" }),
+  );
+
+  await waitFor(() =>
+    expect(listMatches).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 4, pageSize: 12 }),
+    ),
+  );
 });
 
 test("registers a match from a visible game with the user and a guest", async () => {
@@ -161,6 +184,29 @@ test("registers a match from a visible game with the user and a guest", async ()
     ),
   );
   expect(await screen.findByText("La partida quedó registrada.")).toBeVisible();
+});
+
+test("searches the catalog from two characters before selecting a match game", async () => {
+  render(<MatchWorkspace />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Registrar partida" }),
+  );
+  const gameSearch = screen.getByLabelText("Juego");
+  fireEvent.change(gameSearch, { target: { value: "S" } });
+  expect(
+    screen.getByText("Escribe un carácter más para buscar."),
+  ).toBeVisible();
+  expect(listGames).not.toHaveBeenCalled();
+  fireEvent.change(gameSearch, { target: { value: "Sk" } });
+
+  fireEvent.click(await screen.findByRole("option", { name: /Sky Team/ }));
+  expect(listGames).toHaveBeenCalledWith(
+    expect.objectContaining({ q: "Sk", page: 1, pageSize: 12 }),
+  );
+  expect(
+    await screen.findByText("Sky Team admite 2 participantes."),
+  ).toBeVisible();
 });
 
 test("creates a planned match without outcomes or scores", async () => {
@@ -251,6 +297,8 @@ test("releases the game selector after registering from a collection copy", asyn
       gameEditionId: null,
       currentCollectionId: "d3aa6f94-c096-486b-9104-e26eb265a7c0",
       alias: "Sky Team de casa",
+      edition: null,
+      collectionHistory: [],
       game: {
         id: game.id,
         name: game.name,
@@ -260,7 +308,9 @@ test("releases the game selector after registering from a collection copy", asyn
 
   render(<MatchWorkspace initialGameId={gameId} initialCopyId={copyId} />);
 
-  expect(await screen.findByText(/Vinculada a la copia/)).toBeInTheDocument();
+  expect(
+    await screen.findByText(/La copia de origen quedó preseleccionada/),
+  ).toBeInTheDocument();
   expect(screen.getByLabelText(/^Juego/)).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Añadir invitado" }));
   fireEvent.change(screen.getByLabelText("Nombre del invitado"), {
@@ -285,6 +335,119 @@ test("releases the game selector after registering from a collection copy", asyn
   expect(
     screen.getByText("No necesitas tener una copia para registrar la partida."),
   ).toBeVisible();
+});
+
+test("selects one of several owned copies when creating a match", async () => {
+  const secondCopyId = "4099076c-4899-465e-88b9-0471353dc664";
+  listAvailableMatchCopies.mockResolvedValueOnce({
+    copies: [
+      {
+        id: copyId,
+        alias: "Copia familiar",
+        gameId,
+        gameEditionId: null,
+        editionName: null,
+        collectionId: "d3aa6f94-c096-486b-9104-e26eb265a7c0",
+        collectionName: "Ludoteca familiar",
+      },
+      {
+        id: secondCopyId,
+        alias: "Copia de viaje",
+        gameId,
+        gameEditionId: null,
+        editionName: null,
+        collectionId: "d3aa6f94-c096-486b-9104-e26eb265a7c1",
+        collectionName: "Juegos personales",
+      },
+    ],
+  });
+  render(<MatchWorkspace initialGameId={gameId} />);
+
+  const copySelector = await screen.findByLabelText(/^Copia utilizada/);
+  await waitFor(() => expect(copySelector).toBeEnabled());
+  expect(
+    screen.getByRole("option", { name: /Copia 1.*Copia familiar/ }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("option", { name: /Copia 2.*Copia de viaje/ }),
+  ).toBeInTheDocument();
+  fireEvent.change(copySelector, { target: { value: secondCopyId } });
+  expect(screen.getByText(/Se vinculará con Juegos personales/)).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Añadir invitado" }));
+  fireEvent.change(screen.getByLabelText("Nombre del invitado"), {
+    target: { value: "Invitada" },
+  });
+  fireEvent.submit(
+    screen.getByRole("button", { name: "Registrar partida" }).closest("form")!,
+  );
+
+  await waitFor(() =>
+    expect(createMatch).toHaveBeenCalledWith(
+      expect.objectContaining({ gameId, copyId: secondCopyId }),
+    ),
+  );
+});
+
+test("links and unlinks an owned copy while editing a match", async () => {
+  listAvailableMatchCopies.mockResolvedValue({
+    copies: [
+      {
+        id: copyId,
+        alias: "Sky Team de casa",
+        gameId,
+        gameEditionId: null,
+        editionName: null,
+        collectionId: "d3aa6f94-c096-486b-9104-e26eb265a7c0",
+        collectionName: "Ludoteca familiar",
+      },
+    ],
+  });
+  const firstRender = render(<MatchWorkspace />);
+  fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+
+  const copySelector = await screen.findByLabelText(/^Copia utilizada/);
+  await waitFor(() => expect(copySelector).toBeEnabled());
+  fireEvent.change(copySelector, { target: { value: copyId } });
+  fireEvent.submit(
+    screen.getByRole("button", { name: "Guardar cambios" }).closest("form")!,
+  );
+  await waitFor(() =>
+    expect(updateMatch).toHaveBeenCalledWith(
+      recordedMatch.id,
+      expect.objectContaining({ copyId }),
+    ),
+  );
+  firstRender.unmount();
+
+  const linkedMatch = {
+    ...recordedMatch,
+    copy: { id: copyId, alias: "Sky Team de casa" },
+    collection: {
+      id: "d3aa6f94-c096-486b-9104-e26eb265a7c0",
+      name: "Ludoteca familiar",
+    },
+  };
+  listMatches.mockResolvedValueOnce({
+    matches: [linkedMatch],
+    pagination: { page: 1, pageSize: 12, totalItems: 1, totalPages: 1 },
+  });
+  updateMatch.mockClear();
+  render(<MatchWorkspace />);
+  await screen.findByText(/Copia: Sky Team de casa/);
+  fireEvent.click(screen.getByRole("button", { name: "Editar" }));
+  const linkedSelector = await screen.findByLabelText(/^Copia utilizada/);
+  await waitFor(() => expect(linkedSelector).toBeEnabled());
+  fireEvent.change(linkedSelector, { target: { value: "" } });
+  fireEvent.submit(
+    screen.getByRole("button", { name: "Guardar cambios" }).closest("form")!,
+  );
+  await waitFor(() =>
+    expect(updateMatch).toHaveBeenCalledWith(
+      linkedMatch.id,
+      expect.objectContaining({ copyId: null }),
+    ),
+  );
 });
 
 test("shows the history and keeps anonymous visitors out of it", async () => {

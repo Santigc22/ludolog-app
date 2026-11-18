@@ -25,6 +25,8 @@ let publicGameId: string;
 let ownPrivateGameId: string;
 let otherPrivateGameId: string;
 let archivedGameId: string;
+let collectionId: string;
+let copyIds: string[] = [];
 
 beforeAll(async () => {
   server = createServer(app);
@@ -104,9 +106,50 @@ beforeAll(async () => {
         '2026-01-03T00:00:00Z')`,
     [publicGameId],
   );
+
+  const collection = await databasePool.query<{ id: string }>(
+    `INSERT INTO collections (
+       type_code, status_code, name, visibility_code, created_by_user_id
+     ) VALUES ('PERSONAL', 'ACTIVE', 'Juegos favoritos', 'PRIVATE', $1)
+     RETURNING id`,
+    [ownerId],
+  );
+  collectionId = collection.rows[0]!.id;
+  await databasePool.query(
+    `INSERT INTO collection_members (collection_id, user_id, role_code)
+     VALUES ($1, $2, 'OWNER')`,
+    [collectionId, ownerId],
+  );
+  const copies = await databasePool.query<{ id: string }>(
+    `INSERT INTO copies (
+       game_id, current_collection_id, lifecycle_code, condition_code,
+       alias, created_by_user_id
+     ) VALUES
+       ($1, $2, 'ACTIVE', 'GOOD', 'Copia principal', $3),
+       ($1, $2, 'ACTIVE', 'LIKE_NEW', 'Copia de viaje', $3)
+     RETURNING id`,
+    [publicGameId, collectionId, ownerId],
+  );
+  copyIds = copies.rows.map(({ id }) => id);
+  await databasePool.query(
+    `INSERT INTO copy_collection_history (
+       copy_id, collection_id, changed_by_user_id
+     ) SELECT unnest($1::uuid[]), $2, $3`,
+    [copyIds, collectionId, ownerId],
+  );
 });
 
 afterAll(async () => {
+  await databasePool.query(
+    "DELETE FROM copy_collection_history WHERE copy_id = ANY($1::uuid[])",
+    [copyIds],
+  );
+  await databasePool.query("DELETE FROM copies WHERE id = ANY($1::uuid[])", [
+    copyIds,
+  ]);
+  await databasePool.query("DELETE FROM collections WHERE id = $1", [
+    collectionId,
+  ]);
   await databasePool.query(
     "DELETE FROM game_editions WHERE game_id = ANY($1::uuid[])",
     [[publicGameId, ownPrivateGameId, otherPrivateGameId, archivedGameId]],
@@ -138,6 +181,8 @@ test("returns an approved public game and only its ordered editions", async () =
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(body.game.name).toBe("Detail Public");
   expect(body.game.isOwnedByViewer).toBe(false);
+  expect(body.game.ownedCopyCount).toBe(0);
+  expect(body.game.ownedCollections).toEqual([]);
   expect(body.game.canManageCatalog).toBe(false);
   expect(body.game.editions.map(({ editionName }) => editionName)).toEqual([
     "First edition",
@@ -146,6 +191,21 @@ test("returns an approved public game and only its ordered editions", async () =
   expect(body.game.editions.every((edition) => edition.id.length > 0)).toBe(
     true,
   );
+});
+
+test("shows the viewer's active copies grouped by collection", async () => {
+  const response = await detailRequest(publicGameId, sessionCookie);
+  const body = GameDetailResponseSchema.parse(await response.json());
+
+  expect(response.status).toBe(200);
+  expect(body.game.ownedCopyCount).toBe(2);
+  expect(body.game.ownedCollections).toEqual([
+    {
+      id: collectionId,
+      name: "Juegos favoritos",
+      copyCount: 2,
+    },
+  ]);
 });
 
 test("returns an owned private game with an empty edition list", async () => {

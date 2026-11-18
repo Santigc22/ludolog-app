@@ -81,6 +81,8 @@ const game = {
   visibility: "PUBLIC" as const,
   moderationStatus: "APPROVED" as const,
   isOwnedByViewer: false,
+  ownedCopyCount: 0,
+  ownedCollections: [],
   canManageCatalog: false,
   createdAt: "2026-09-21T20:00:00.000Z",
   updatedAt: "2026-09-21T20:00:00.000Z",
@@ -115,6 +117,8 @@ const collection = {
 describe("GameCatalogWorkspace", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.history.replaceState({}, "", "/catalogo");
+    window.sessionStorage.clear();
     getCurrentSession.mockResolvedValue({ user: { roles: ["USER"] } });
     listGameTaxonomyOptions.mockResolvedValue({
       mechanics: ["Construcción de mazos", "Drafting"],
@@ -197,6 +201,109 @@ describe("GameCatalogWorkspace", () => {
     );
   });
 
+  test("restores catalog filters and page in the game detail return link", async () => {
+    listGames.mockResolvedValue({
+      games: [game],
+      pagination: {
+        page: 74,
+        pageSize: 12,
+        totalItems: 1_200,
+        totalPages: 100,
+      },
+    });
+    render(
+      <GameCatalogWorkspace
+        initialQuery={{
+          q: "azul",
+          page: 74,
+          pageSize: 12,
+          sort: "newest",
+        }}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(listGames).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "azul", page: 74, sort: "newest" }),
+      ),
+    );
+    expect(screen.getByLabelText("Buscar juegos")).toHaveValue("azul");
+    expect(screen.getByLabelText("Orden")).toHaveValue("newest");
+    expect(await screen.findByText("Página 74 de 100")).toBeVisible();
+    const detailUrl = new URL(
+      screen.getByRole("link", { name: /Azul/ }).getAttribute("href")!,
+      "http://localhost",
+    );
+    expect(detailUrl.searchParams.get("returnTo")).toBe(
+      "/catalogo?q=azul&sort=newest&page=74",
+    );
+    expect(window.location.search).toBe("?q=azul&sort=newest&page=74");
+  });
+
+  test("only adjusts a restored page when it no longer exists", async () => {
+    listGames
+      .mockResolvedValueOnce({
+        games: [],
+        pagination: {
+          page: 74,
+          pageSize: 12,
+          totalItems: 876,
+          totalPages: 73,
+        },
+      })
+      .mockResolvedValueOnce({
+        games: [game],
+        pagination: {
+          page: 73,
+          pageSize: 12,
+          totalItems: 876,
+          totalPages: 73,
+        },
+      });
+    render(
+      <GameCatalogWorkspace
+        initialQuery={{ page: 74, pageSize: 12, sort: "name" }}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(listGames).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 73 }),
+      ),
+    );
+    expect(await screen.findByText("Página 73 de 73")).toBeVisible();
+    expect(window.location.search).toBe("?page=73");
+  });
+
+  test("refreshes the preserved page after a game changed in its detail", async () => {
+    listGames.mockResolvedValue({
+      games: [game, privateGame],
+      pagination: {
+        page: 74,
+        pageSize: 12,
+        totalItems: 1_200,
+        totalPages: 100,
+      },
+    });
+    render(
+      <GameCatalogWorkspace
+        initialQuery={{ page: 74, pageSize: 12, sort: "name" }}
+      />,
+    );
+    await screen.findByText("Prototipo familiar");
+    const callsBeforeReturn = listGames.mock.calls.length;
+    window.sessionStorage.setItem("ludolog.catalog-stale", "1");
+
+    fireEvent(window, new Event("pageshow"));
+
+    await waitFor(() =>
+      expect(listGames.mock.calls.length).toBeGreaterThan(callsBeforeReturn),
+    );
+    expect(listGames.mock.lastCall?.[0]).toEqual(
+      expect.objectContaining({ page: 74 }),
+    );
+  });
+
   test("lets an admin publish a game directly with an approved history", async () => {
     getCurrentSession.mockResolvedValueOnce({ user: { roles: ["ADMIN"] } });
     createPublicGame.mockResolvedValueOnce({
@@ -272,6 +379,18 @@ describe("GameCatalogWorkspace", () => {
     const visibility = await screen.findByText("Catálogo público");
     expect(visibility).toHaveClass("visibility-public");
     expect(visibility).not.toHaveClass("visibility-private");
+  });
+
+  test("marks catalog games that already have copies in the viewer's collections", async () => {
+    listGames.mockResolvedValueOnce({
+      games: [{ ...game, ownedCopyCount: 2 }],
+      pagination: { page: 1, pageSize: 12, totalItems: 1, totalPages: 1 },
+    });
+    render(<GameCatalogWorkspace />);
+
+    expect(
+      await screen.findByLabelText("Ya tienes 2 copias en tus ludotecas"),
+    ).toBeVisible();
   });
 
   test("rejects an inverted player filter before requesting the API", async () => {
@@ -495,6 +614,7 @@ describe("GameCatalogWorkspace", () => {
 describe("GameDetailWorkspace", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.sessionStorage.clear();
     listGameTaxonomyOptions.mockResolvedValue({
       mechanics: ["Construcción de mazos", "Drafting"],
       categories: ["Abstracto", "Cartas", "Mazo de cartas"],
@@ -529,8 +649,16 @@ describe("GameDetailWorkspace", () => {
   });
 
   test("shows the full public information and registers the selected edition", async () => {
-    render(<GameDetailWorkspace gameId={game.id} />);
+    render(
+      <GameDetailWorkspace
+        gameId={game.id}
+        catalogReturnTo="/catalogo?page=74"
+      />,
+    );
     expect(await screen.findByText("Ficha del catálogo")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Volver al catálogo/ }),
+    ).toHaveAttribute("href", "/catalogo?page=74");
     expect(screen.getByText("30–45 min")).toBeInTheDocument();
     expect(screen.getByText("Desde 8 años")).toBeInTheDocument();
 
@@ -562,6 +690,32 @@ describe("GameDetailWorkspace", () => {
     expect(
       screen.getByRole("link", { name: /Abrir ludoteca/ }),
     ).toHaveAttribute("href", `/ludotecas/${collection.id}`);
+    expect(window.sessionStorage.getItem("ludolog.catalog-stale")).toBe("1");
+  });
+
+  test("shows where the viewer owns copies of the game", async () => {
+    getGame.mockResolvedValueOnce({
+      game: {
+        ...game,
+        ownedCopyCount: 2,
+        ownedCollections: [
+          {
+            id: collection.id,
+            name: collection.name,
+            copyCount: 2,
+          },
+        ],
+        editions: [],
+      },
+    });
+    render(<GameDetailWorkspace gameId={game.id} />);
+
+    expect(await screen.findByText("Ya está en tus ludotecas")).toBeVisible();
+    expect(screen.getByText("Tienes 2 copias en una ludoteca.")).toBeVisible();
+    expect(screen.getByRole("link", { name: collection.name })).toHaveAttribute(
+      "href",
+      `/ludotecas/${collection.id}`,
+    );
   });
 
   test("keeps the public detail visible and asks anonymous visitors to sign in", async () => {

@@ -41,8 +41,15 @@ type GameRow = Readonly<{
     | "REJECTED_DUPLICATE"
     | "BLOCKED";
   is_owned_by_viewer: boolean;
+  owned_copy_count: number;
   created_at: Date;
   updated_at: Date;
+}>;
+
+type GameOwnedCollectionJson = Readonly<{
+  id: string;
+  name: string;
+  copyCount: number;
 }>;
 
 type GameEditionJson = Readonly<{
@@ -61,7 +68,11 @@ type GameEditionJson = Readonly<{
 }>;
 
 type GameDetailRow = GameRow &
-  Readonly<{ editions: GameEditionJson[]; can_manage_catalog: boolean }>;
+  Readonly<{
+    editions: GameEditionJson[];
+    owned_collections: GameOwnedCollectionJson[];
+    can_manage_catalog: boolean;
+  }>;
 
 function mapGame(row: GameRow): GameSummary {
   return {
@@ -83,6 +94,7 @@ function mapGame(row: GameRow): GameSummary {
     visibility: row.visibility_code,
     moderationStatus: row.moderation_status_code,
     isOwnedByViewer: row.is_owned_by_viewer,
+    ownedCopyCount: row.owned_copy_count,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -99,6 +111,7 @@ function mapGameDetail(row: GameDetailRow): GameDetail {
   return {
     ...mapGame(row),
     editions: row.editions.map(mapEdition),
+    ownedCollections: row.owned_collections,
     canManageCatalog: row.can_manage_catalog,
   };
 }
@@ -240,6 +253,18 @@ export async function findVisibleGames(
               games.classification_code, games.visibility_code,
               games.moderation_status_code,
               COALESCE(games.created_by_user_id = $1, false) AS is_owned_by_viewer,
+              COALESCE((
+                SELECT COUNT(*)::integer
+                FROM copies
+                INNER JOIN collections
+                  ON collections.id = copies.current_collection_id
+                 AND collections.status_code = 'ACTIVE'
+                INNER JOIN collection_members
+                  ON collection_members.collection_id = collections.id
+                 AND collection_members.user_id = $1
+                WHERE copies.game_id = games.id
+                  AND copies.lifecycle_code = 'ACTIVE'
+              ), 0) AS owned_copy_count,
               games.created_at, games.updated_at
        FROM games
        WHERE ${visibleGameCondition}
@@ -295,6 +320,41 @@ export async function findVisibleGameDetail(
             games.classification_code, games.visibility_code,
             games.moderation_status_code,
             COALESCE(games.created_by_user_id = $1, false) AS is_owned_by_viewer,
+            COALESCE((
+              SELECT COUNT(*)::integer
+              FROM copies
+              INNER JOIN collections
+                ON collections.id = copies.current_collection_id
+               AND collections.status_code = 'ACTIVE'
+              INNER JOIN collection_members
+                ON collection_members.collection_id = collections.id
+               AND collection_members.user_id = $1
+              WHERE copies.game_id = games.id
+                AND copies.lifecycle_code = 'ACTIVE'
+            ), 0) AS owned_copy_count,
+            COALESCE((
+              SELECT json_agg(
+                json_build_object(
+                  'id', owned_collections.id,
+                  'name', owned_collections.name,
+                  'copyCount', owned_collections.copy_count
+                ) ORDER BY lower(owned_collections.name), owned_collections.id
+              )
+              FROM (
+                SELECT collections.id, collections.name,
+                       COUNT(copies.id)::integer AS copy_count
+                FROM copies
+                INNER JOIN collections
+                  ON collections.id = copies.current_collection_id
+                 AND collections.status_code = 'ACTIVE'
+                INNER JOIN collection_members
+                  ON collection_members.collection_id = collections.id
+                 AND collection_members.user_id = $1
+                WHERE copies.game_id = games.id
+                  AND copies.lifecycle_code = 'ACTIVE'
+                GROUP BY collections.id, collections.name
+              ) AS owned_collections
+            ), '[]'::json) AS owned_collections,
             COALESCE(
               $1::uuid IS NOT NULL AND EXISTS (
                 SELECT 1
@@ -372,7 +432,8 @@ export async function createPrivateGame(
                cover_media_id,
                ARRAY[]::text[] AS mechanics,
                ARRAY[]::text[] AS categories,
-               true AS is_owned_by_viewer, created_at, updated_at`,
+               true AS is_owned_by_viewer, 0 AS owned_copy_count,
+               created_at, updated_at`,
       [
         input.name,
         input.description ?? null,
@@ -403,6 +464,7 @@ export async function createPrivateGame(
       mechanics,
       categories,
       editions: [],
+      ownedCollections: [],
       canManageCatalog: false,
     };
   } catch (error) {
@@ -439,7 +501,8 @@ async function createPublicGameWithClient(
                  visibility_code, moderation_status_code, cover_media_id,
                  ARRAY[]::text[] AS mechanics,
                  ARRAY[]::text[] AS categories,
-                 true AS is_owned_by_viewer, created_at, updated_at`,
+                 true AS is_owned_by_viewer, 0 AS owned_copy_count,
+                 created_at, updated_at`,
     [
       input.name,
       input.description ?? null,
@@ -515,6 +578,7 @@ async function createPublicGameWithClient(
     mechanics,
     categories,
     editions: [],
+    ownedCollections: [],
     canManageCatalog: true,
   };
 }

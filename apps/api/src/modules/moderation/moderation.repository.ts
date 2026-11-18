@@ -202,6 +202,7 @@ function mapModerationCase(row: ModerationCaseRow): GameModerationCase {
       visibility: row.game_visibility_code,
       moderationStatus: row.game_moderation_status_code,
       isOwnedByViewer: row.is_owned_by_viewer,
+      ownedCopyCount: 0,
       createdAt: row.game_created_at.toISOString(),
       updatedAt: row.game_updated_at.toISOString(),
     },

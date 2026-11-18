@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { FormEvent } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type {
   GameListQuery,
@@ -11,10 +11,12 @@ import type {
 } from "@ludoteca/contracts";
 
 import { AutocompleteInput, TagAutocomplete } from "../forms/tag-autocomplete";
+import { Pagination } from "../layout/pagination";
 import { ManagedImage } from "../media/managed-image";
 import { AdminGameBulkImport } from "./admin-game-bulk-import";
 import { ApiRequestError } from "../../lib/api/client";
 import { getCurrentSession, SESSION_CHANGED_EVENT } from "../../lib/api/auth";
+import { clearCatalogStale, isCatalogStale } from "../../lib/catalog-state";
 import {
   createPrivateGame,
   createPublicGame,
@@ -65,23 +67,81 @@ function playerLabel(game: GameSummary) {
     : `${game.minPlayers}–${game.maxPlayers} jugadores`;
 }
 
-export function GameCatalogWorkspace() {
+const defaultCatalogQuery: GameListQuery = {
+  page: 1,
+  pageSize: 12,
+  sort: "name",
+};
+
+function catalogHref({
+  query,
+  mechanic,
+  category,
+  minPlayers,
+  maxPlayers,
+  sort,
+  page,
+}: {
+  query: string;
+  mechanic: string;
+  category: string;
+  minPlayers: number | undefined;
+  maxPlayers: number | undefined;
+  sort: GameListQuery["sort"];
+  page: number;
+}) {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (mechanic) params.set("mechanic", mechanic);
+  if (category) params.set("category", category);
+  if (minPlayers !== undefined) params.set("minPlayers", String(minPlayers));
+  if (maxPlayers !== undefined) params.set("maxPlayers", String(maxPlayers));
+  if (sort !== "name") params.set("sort", sort);
+  if (page > 1) params.set("page", String(page));
+  const search = params.toString();
+  return search ? `/catalogo?${search}` : "/catalogo";
+}
+
+function gameDetailHref(gameId: string, returnTo: string) {
+  if (returnTo === "/catalogo") return `/catalogo/${gameId}`;
+  const params = new URLSearchParams({ returnTo });
+  return `/catalogo/${gameId}?${params}`;
+}
+
+export function GameCatalogWorkspace({
+  initialQuery = defaultCatalogQuery,
+}: {
+  initialQuery?: GameListQuery | undefined;
+}) {
+  const catalogLoaded = useRef(false);
   const [viewState, setViewState] = useState<ViewState>("loading");
   const [sessionState, setSessionState] = useState<SessionState>("checking");
   const [games, setGames] = useState<GameSummary[]>([]);
-  const [query, setQuery] = useState("");
-  const [draftQuery, setDraftQuery] = useState("");
-  const [mechanic, setMechanic] = useState("");
-  const [draftMechanic, setDraftMechanic] = useState("");
-  const [category, setCategory] = useState("");
-  const [draftCategory, setDraftCategory] = useState("");
-  const [minPlayers, setMinPlayers] = useState<number | undefined>();
-  const [maxPlayers, setMaxPlayers] = useState<number | undefined>();
-  const [draftMinPlayers, setDraftMinPlayers] = useState("");
-  const [draftMaxPlayers, setDraftMaxPlayers] = useState("");
+  const [query, setQuery] = useState(initialQuery.q ?? "");
+  const [draftQuery, setDraftQuery] = useState(initialQuery.q ?? "");
+  const [mechanic, setMechanic] = useState(initialQuery.mechanic ?? "");
+  const [draftMechanic, setDraftMechanic] = useState(
+    initialQuery.mechanic ?? "",
+  );
+  const [category, setCategory] = useState(initialQuery.category ?? "");
+  const [draftCategory, setDraftCategory] = useState(
+    initialQuery.category ?? "",
+  );
+  const [minPlayers, setMinPlayers] = useState<number | undefined>(
+    initialQuery.minPlayers,
+  );
+  const [maxPlayers, setMaxPlayers] = useState<number | undefined>(
+    initialQuery.maxPlayers,
+  );
+  const [draftMinPlayers, setDraftMinPlayers] = useState(
+    initialQuery.minPlayers?.toString() ?? "",
+  );
+  const [draftMaxPlayers, setDraftMaxPlayers] = useState(
+    initialQuery.maxPlayers?.toString() ?? "",
+  );
   const [filterError, setFilterError] = useState<string | null>(null);
-  const [sort, setSort] = useState<GameListQuery["sort"]>("name");
-  const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<GameListQuery["sort"]>(initialQuery.sort);
+  const [page, setPage] = useState(initialQuery.page);
   const [totalPages, setTotalPages] = useState(0);
   const [totalItems, setTotalItems] = useState(0);
   const [reload, setReload] = useState(0);
@@ -94,6 +154,15 @@ export function GameCatalogWorkspace() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [taxonomyOptions, setTaxonomyOptions] =
     useState<GameTaxonomyOptionsResponse>(emptyTaxonomyOptions);
+  const currentCatalogHref = catalogHref({
+    query,
+    mechanic,
+    category,
+    minPlayers,
+    maxPlayers,
+    sort,
+    page,
+  });
 
   useEffect(() => {
     let active = true;
@@ -121,6 +190,21 @@ export function GameCatalogWorkspace() {
       active = false;
       window.removeEventListener(SESSION_CHANGED_EVENT, refreshSession);
     };
+  }, []);
+
+  useEffect(() => {
+    window.history.replaceState(window.history.state, "", currentCatalogHref);
+  }, [currentCatalogHref]);
+
+  useEffect(() => {
+    function refreshRestoredCatalog() {
+      if (!catalogLoaded.current || !isCatalogStale()) return;
+      setViewState("loading");
+      setReload((value) => value + 1);
+    }
+
+    window.addEventListener("pageshow", refreshRestoredCatalog);
+    return () => window.removeEventListener("pageshow", refreshRestoredCatalog);
   }, []);
 
   useEffect(() => {
@@ -158,6 +242,14 @@ export function GameCatalogWorkspace() {
     })
       .then((response) => {
         if (!active) return;
+        const lastAvailablePage = Math.max(1, response.pagination.totalPages);
+        if (page > lastAvailablePage) {
+          setPage(lastAvailablePage);
+          setViewState("loading");
+          return;
+        }
+        clearCatalogStale();
+        catalogLoaded.current = true;
         setGames(response.games);
         setTotalPages(response.pagination.totalPages);
         setTotalItems(response.pagination.totalItems);
@@ -529,7 +621,9 @@ export function GameCatalogWorkspace() {
           {createdGameId ? (
             <>
               {" "}
-              <Link href={`/catalogo/${createdGameId}`}>Abrir juego →</Link>
+              <Link href={gameDetailHref(createdGameId, currentCatalogHref)}>
+                Abrir juego →
+              </Link>
             </>
           ) : null}
         </p>
@@ -675,10 +769,20 @@ export function GameCatalogWorkspace() {
           {games.map((game) => (
             <Link
               className="game-card"
-              href={`/catalogo/${game.id}`}
+              href={gameDetailHref(game.id, currentCatalogHref)}
               key={game.id}
             >
               <div className="game-card-cover">
+                {game.ownedCopyCount > 0 ? (
+                  <span
+                    className="game-owned-indicator"
+                    aria-label={`Ya tienes ${game.ownedCopyCount} ${game.ownedCopyCount === 1 ? "copia" : "copias"} en tus ludotecas`}
+                    title={`En tus ludotecas · ${game.ownedCopyCount} ${game.ownedCopyCount === 1 ? "copia" : "copias"}`}
+                  >
+                    <span aria-hidden="true">✓</span>
+                    {game.ownedCopyCount}
+                  </span>
+                ) : null}
                 {game.coverMediaId ? (
                   <ManagedImage
                     mediaId={game.coverMediaId}
@@ -734,32 +838,16 @@ export function GameCatalogWorkspace() {
         </div>
       ) : null}
 
-      {viewState === "ready" && totalPages > 1 ? (
-        <nav className="pagination" aria-label="Paginación del catálogo">
-          <button
-            className="secondary-action"
-            disabled={page === 1}
-            onClick={() => {
-              setViewState("loading");
-              setPage((value) => value - 1);
-            }}
-          >
-            Anterior
-          </button>
-          <span>
-            Página {page} de {totalPages}
-          </span>
-          <button
-            className="secondary-action"
-            disabled={page >= totalPages}
-            onClick={() => {
-              setViewState("loading");
-              setPage((value) => value + 1);
-            }}
-          >
-            Siguiente
-          </button>
-        </nav>
+      {viewState === "ready" ? (
+        <Pagination
+          currentPage={page}
+          totalPages={totalPages}
+          ariaLabel="Paginación del catálogo"
+          onPageChange={(nextPage) => {
+            setViewState("loading");
+            setPage(nextPage);
+          }}
+        />
       ) : null}
     </section>
   );

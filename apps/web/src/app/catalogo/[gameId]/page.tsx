@@ -2,13 +2,23 @@ import { GameDetailWorkspace } from "../../../components/games/game-detail-works
 
 export default async function GamePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ gameId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { gameId } = await params;
+  const requestedReturnTo = (await searchParams).returnTo;
+  const returnTo = Array.isArray(requestedReturnTo)
+    ? requestedReturnTo[0]
+    : requestedReturnTo;
+  const catalogReturnTo =
+    returnTo === "/catalogo" || returnTo?.startsWith("/catalogo?")
+      ? returnTo
+      : "/catalogo";
   return (
     <main className="catalog-layout">
-      <GameDetailWorkspace gameId={gameId} />
+      <GameDetailWorkspace gameId={gameId} catalogReturnTo={catalogReturnTo} />
     </main>
   );
 }

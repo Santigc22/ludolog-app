@@ -121,6 +121,7 @@ export const CreateMatchRequestSchema = z
 
 export const UpdateMatchRequestSchema = z
   .object({
+    copyId: z.uuid().nullable().optional(),
     status: MatchStatusSchema.optional(),
     visibility: MatchVisibilitySchema.optional(),
     startedAt: z.iso.datetime({ offset: true }).optional(),
@@ -215,6 +216,21 @@ export const MatchListQuerySchema = PaginationQuerySchema.extend({
       path: ["startedBefore"],
     },
   );
+export const MatchAvailableCopiesQuerySchema = z
+  .object({ gameId: z.uuid() })
+  .strict();
+export const MatchAvailableCopySchema = z.object({
+  id: z.uuid(),
+  alias: z.string().nullable(),
+  gameId: z.uuid(),
+  gameEditionId: z.uuid().nullable(),
+  editionName: z.string().nullable(),
+  collectionId: z.uuid(),
+  collectionName: z.string().min(1),
+});
+export const MatchAvailableCopiesResponseSchema = z.object({
+  copies: z.array(MatchAvailableCopySchema),
+});
 export const MatchIdParamsSchema = z.object({ matchId: z.uuid() });
 export const MatchResponseSchema = z.object({ match: MatchSchema });
 export const MatchListResponseSchema = z.object({
@@ -238,6 +254,13 @@ export type NormalizedUpdateMatchRequest = z.output<
 >;
 export type Match = z.infer<typeof MatchSchema>;
 export type MatchListQuery = z.output<typeof MatchListQuerySchema>;
+export type MatchAvailableCopiesQuery = z.infer<
+  typeof MatchAvailableCopiesQuerySchema
+>;
+export type MatchAvailableCopy = z.infer<typeof MatchAvailableCopySchema>;
+export type MatchAvailableCopiesResponse = z.infer<
+  typeof MatchAvailableCopiesResponseSchema
+>;
 export type MatchIdParams = z.infer<typeof MatchIdParamsSchema>;
 export type MatchResponse = z.infer<typeof MatchResponseSchema>;
 export type MatchListResponse = z.infer<typeof MatchListResponseSchema>;

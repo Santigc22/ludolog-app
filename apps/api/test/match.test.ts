@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 
 import {
   ErrorResponseSchema,
+  MatchAvailableCopiesResponseSchema,
   MatchListResponseSchema,
   MatchResponseSchema,
   RegisterResponseSchema,
@@ -211,6 +212,69 @@ test("creates a match linked to an accessible copy and collection snapshot", asy
     [matchId],
   );
   expect(audit.rows.map(({ action }) => action)).toContain("match.created");
+});
+
+test("lists active accessible copies and lets the owner link or unlink one", async () => {
+  const availableResponse = await fetch(
+    `${baseUrl}/api/v1/matches/available-copies?${new URLSearchParams({ gameId })}`,
+    { headers: { origin: apiConfig.webOrigin, cookie: ownerCookie } },
+  );
+  expect(availableResponse.status).toBe(200);
+  const available = MatchAvailableCopiesResponseSchema.parse(
+    await availableResponse.json(),
+  );
+  expect(available.copies).toContainEqual(
+    expect.objectContaining({
+      id: copyId,
+      alias: "Copia de prueba",
+      gameId,
+      collectionId,
+      collectionName: `Match collection ${suffix}`,
+    }),
+  );
+
+  const hiddenResponse = await fetch(
+    `${baseUrl}/api/v1/matches/available-copies?${new URLSearchParams({ gameId })}`,
+    { headers: { origin: apiConfig.webOrigin, cookie: strangerCookie } },
+  );
+  expect(hiddenResponse.status).toBe(200);
+  expect(
+    MatchAvailableCopiesResponseSchema.parse(await hiddenResponse.json())
+      .copies,
+  ).toEqual([]);
+
+  const unlinkResponse = await fetch(`${baseUrl}/api/v1/matches/${matchId}`, {
+    method: "PATCH",
+    headers: {
+      origin: apiConfig.webOrigin,
+      "content-type": "application/json",
+      cookie: ownerCookie,
+      "x-csrf-token": ownerCsrf,
+    },
+    body: JSON.stringify({ copyId: null }),
+  });
+  expect(unlinkResponse.status).toBe(200);
+  expect(
+    MatchResponseSchema.parse(await unlinkResponse.json()).match,
+  ).toMatchObject({ copy: null, collection: null });
+
+  const relinkResponse = await fetch(`${baseUrl}/api/v1/matches/${matchId}`, {
+    method: "PATCH",
+    headers: {
+      origin: apiConfig.webOrigin,
+      "content-type": "application/json",
+      cookie: ownerCookie,
+      "x-csrf-token": ownerCsrf,
+    },
+    body: JSON.stringify({ copyId }),
+  });
+  expect(relinkResponse.status).toBe(200);
+  expect(
+    MatchResponseSchema.parse(await relinkResponse.json()).match,
+  ).toMatchObject({
+    copy: { id: copyId },
+    collection: { id: collectionId },
+  });
 });
 
 test("creates a future planned match and later records its result", async () => {

@@ -6,6 +6,7 @@ import { requireWebOrigin } from "../../middleware/require-web-origin.js";
 import {
   createMatch,
   getMatch,
+  listAvailableMatchCopies,
   listMatches,
   updateMatch,
 } from "./match.controller.js";
@@ -21,6 +22,12 @@ matchRouter.options("/matches", requireWebOrigin, (_request, response) => {
   response.sendStatus(204);
 });
 matchRouter.get("/matches", requireWebOrigin, requireAuth, listMatches);
+matchRouter.get(
+  "/matches/available-copies",
+  requireWebOrigin,
+  requireAuth,
+  listAvailableMatchCopies,
+);
 matchRouter.post(
   "/matches",
   requireWebOrigin,

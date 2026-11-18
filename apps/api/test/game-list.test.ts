@@ -28,6 +28,8 @@ let insertedCategoryId: string;
 let privateMechanicId: string;
 let hiddenCategoryId: string;
 let listToken: string;
+let collectionId: string;
+let copyId: string;
 
 beforeAll(async () => {
   server = createServer(app);
@@ -93,6 +95,35 @@ beforeAll(async () => {
   );
   insertedGameIds = inserted.rows.map(({ id }) => id);
 
+  const collection = await databasePool.query<{ id: string }>(
+    `INSERT INTO collections (
+       type_code, status_code, name, visibility_code, created_by_user_id
+     ) VALUES ('PERSONAL', 'ACTIVE', $1, 'PRIVATE', $2)
+     RETURNING id`,
+    [`Owned games ${listToken}`, ownerId],
+  );
+  collectionId = collection.rows[0]!.id;
+  await databasePool.query(
+    `INSERT INTO collection_members (collection_id, user_id, role_code)
+     VALUES ($1, $2, 'OWNER')`,
+    [collectionId, ownerId],
+  );
+  const copy = await databasePool.query<{ id: string }>(
+    `INSERT INTO copies (
+       game_id, current_collection_id, lifecycle_code, condition_code,
+       created_by_user_id
+     ) VALUES ($1, $2, 'ACTIVE', 'GOOD', $3)
+     RETURNING id`,
+    [insertedGameIds[0], collectionId, ownerId],
+  );
+  copyId = copy.rows[0]!.id;
+  await databasePool.query(
+    `INSERT INTO copy_collection_history (
+       copy_id, collection_id, changed_by_user_id
+     ) VALUES ($1, $2, $3)`,
+    [copyId, collectionId, ownerId],
+  );
+
   const mechanic = await databasePool.query<{ id: string }>(
     `INSERT INTO mechanics (name) VALUES ($1) RETURNING id`,
     [`Strategy ${listToken}`],
@@ -136,6 +167,14 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await databasePool.query(
+    "DELETE FROM copy_collection_history WHERE copy_id = $1",
+    [copyId],
+  );
+  await databasePool.query("DELETE FROM copies WHERE id = $1", [copyId]);
+  await databasePool.query("DELETE FROM collections WHERE id = $1", [
+    collectionId,
+  ]);
   await databasePool.query("DELETE FROM games WHERE id = ANY($1::uuid[])", [
     insertedGameIds,
   ]);
@@ -181,6 +220,9 @@ test("anonymous viewers see only active approved public games", async () => {
   expect(body.games.every(({ isOwnedByViewer }) => !isOwnedByViewer)).toBe(
     true,
   );
+  expect(body.games.every(({ ownedCopyCount }) => ownedCopyCount === 0)).toBe(
+    true,
+  );
 });
 
 test("authenticated viewers additionally see only their private games", async () => {
@@ -200,6 +242,9 @@ test("authenticated viewers additionally see only their private games", async ()
     moderationStatus: "DRAFT",
     isOwnedByViewer: true,
   });
+  expect(
+    body.games.find(({ name }) => name === `Alpha Public ${listToken}`),
+  ).toMatchObject({ ownedCopyCount: 1 });
   expect(body.games.map(({ name }) => name)).not.toContain(
     `Other Private Prototype ${listToken}`,
   );

@@ -210,6 +210,26 @@ test("shows a labeled alias even when it matches the game name", async () => {
   expect(screen.getByText(/Alias:/)).toHaveTextContent("Alias: azul");
 });
 
+test("navigates directly to a numbered inventory page", async () => {
+  listCopies.mockResolvedValue({
+    copies: [copy],
+    pagination: { page: 1, pageSize: 12, totalItems: 1_200, totalPages: 100 },
+  });
+
+  render(<CopyInventoryWorkspace collection={collection} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ir a la página 4" }),
+  );
+
+  await waitFor(() =>
+    expect(listCopies).toHaveBeenCalledWith(
+      collection.id,
+      expect.objectContaining({ page: 4, pageSize: 12 }),
+    ),
+  );
+});
+
 test("refreshes the alias field when selecting a different copy", async () => {
   const secondCopy = {
     ...copy,
@@ -313,8 +333,12 @@ test("registers a copy and only offers editions from the selected game", async (
   fireEvent.click(
     await screen.findByRole("button", { name: "Registrar copia" }),
   );
-  const gameSelect = await screen.findByLabelText("Juego visible");
-  fireEvent.change(gameSelect, { target: { value: game.id } });
+  const gameSearch = await screen.findByLabelText("Buscar juego");
+  fireEvent.change(gameSearch, { target: { value: "Az" } });
+  fireEvent.click(await screen.findByRole("option", { name: /Azul/ }));
+  expect(listGames).toHaveBeenCalledWith(
+    expect.objectContaining({ q: "Az", page: 1, pageSize: 12 }),
+  );
 
   const editionSelect = await screen.findByLabelText(
     "Edición del juego seleccionado",
@@ -351,9 +375,10 @@ test("registers the copy while sending a new edition to moderation", async () =>
   fireEvent.click(
     await screen.findByRole("button", { name: "Registrar copia" }),
   );
-  fireEvent.change(await screen.findByLabelText("Juego visible"), {
-    target: { value: game.id },
+  fireEvent.change(await screen.findByLabelText("Buscar juego"), {
+    target: { value: "Az" },
   });
+  fireEvent.click(await screen.findByRole("option", { name: /Azul/ }));
   await screen.findByRole("option", { name: "Edición en español" });
   fireEvent.click(
     screen.getByRole("button", { name: "Proponer una nueva edición" }),

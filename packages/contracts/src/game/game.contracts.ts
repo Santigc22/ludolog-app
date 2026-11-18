@@ -69,6 +69,7 @@ export const GameSummarySchema = z.object({
   visibility: GameVisibilitySchema,
   moderationStatus: GameModerationStatusSchema,
   isOwnedByViewer: z.boolean(),
+  ownedCopyCount: z.number().int().nonnegative(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -102,8 +103,15 @@ export const GameEditionSchema = z.object({
   createdAt: z.iso.datetime(),
 });
 
+export const GameOwnedCollectionSchema = z.object({
+  id: z.uuid(),
+  name: z.string().min(1).max(180),
+  copyCount: z.number().int().positive(),
+});
+
 export const GameDetailSchema = GameSummarySchema.extend({
   editions: z.array(GameEditionSchema),
+  ownedCollections: z.array(GameOwnedCollectionSchema),
   canManageCatalog: z.boolean(),
 });
 
@@ -309,6 +317,7 @@ export type GameTaxonomyOptionsResponse = z.infer<
   typeof GameTaxonomyOptionsResponseSchema
 >;
 export type GameSummary = z.infer<typeof GameSummarySchema>;
+export type GameOwnedCollection = z.infer<typeof GameOwnedCollectionSchema>;
 export type GameIdParams = z.infer<typeof GameIdParamsSchema>;
 export type GameEdition = z.infer<typeof GameEditionSchema>;
 export type GameDetail = z.infer<typeof GameDetailSchema>;
