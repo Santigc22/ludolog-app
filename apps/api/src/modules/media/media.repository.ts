@@ -228,6 +228,19 @@ export async function findReadableMedia(
               OR profiles.visibility_code = 'PUBLIC'
               OR ($2::uuid IS NOT NULL AND games.created_by_user_id = $2)
               OR ($2::uuid IS NOT NULL AND profiles.user_id = $2)
+              OR ($2::uuid IS NOT NULL AND profiles.user_id IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1
+                    FROM friendships
+                    WHERE friendships.status_code = 'ACCEPTED'
+                      AND (
+                        (friendships.requester_user_id = $2
+                         AND friendships.addressee_user_id = profiles.user_id)
+                        OR
+                        (friendships.addressee_user_id = $2
+                         AND friendships.requester_user_id = profiles.user_id)
+                      )
+                  ))
               OR ($2::uuid IS NOT NULL AND EXISTS (
                 SELECT 1 FROM user_roles
                 INNER JOIN role_permissions

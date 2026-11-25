@@ -5,6 +5,7 @@ import {
 } from "@ludoteca/contracts";
 
 import { apiFetch, readBrowserCookie } from "./client";
+import { notifySessionChanged } from "./auth";
 
 export function getOwnProfile() {
   return apiFetch("profiles/me", OwnProfileResponseSchema, {
@@ -12,10 +13,10 @@ export function getOwnProfile() {
   });
 }
 
-export function updateOwnProfile(input: UpdateOwnProfileRequest) {
+export async function updateOwnProfile(input: UpdateOwnProfileRequest) {
   const body = UpdateOwnProfileRequestSchema.parse(input);
 
-  return apiFetch("profiles/me", OwnProfileResponseSchema, {
+  const response = await apiFetch("profiles/me", OwnProfileResponseSchema, {
     method: "PATCH",
     headers: {
       "content-type": "application/json",
@@ -23,4 +24,6 @@ export function updateOwnProfile(input: UpdateOwnProfileRequest) {
     },
     body: JSON.stringify(body),
   });
+  notifySessionChanged();
+  return response;
 }

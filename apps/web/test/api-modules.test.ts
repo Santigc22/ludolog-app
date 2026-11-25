@@ -54,6 +54,29 @@ import {
   listMatches,
   updateMatch,
 } from "../src/lib/api/matches";
+import {
+  listFavoriteGames,
+  listMostPlayedFavorites,
+  listTopRatedFavorites,
+  markGameAsFavorite,
+  unmarkGameAsFavorite,
+} from "../src/lib/api/favorites";
+import {
+  addGameToWishlist,
+  listWishlistGames,
+  removeGameFromWishlist,
+} from "../src/lib/api/wishlist";
+import {
+  acceptFriendRequest,
+  cancelFriendRequest,
+  getSocialAttention,
+  getSocialOverview,
+  markFriendRequestsSeen,
+  rejectFriendRequest,
+  removeFriend,
+  searchSocialUsers,
+  sendFriendRequest,
+} from "../src/lib/api/social";
 
 const apiFetchMock = vi.mocked(apiFetch);
 const readBrowserCookieMock = vi.mocked(readBrowserCookie);
@@ -287,6 +310,92 @@ describe("typed API modules", () => {
         }),
         headers: expect.objectContaining({ "x-csrf-token": "csrf-token" }),
       }),
+    );
+  });
+
+  test("builds favorite reads and protected toggles", async () => {
+    await listFavoriteGames();
+    await listMostPlayedFavorites(true);
+    await listTopRatedFavorites(true);
+    await markGameAsFavorite("game with spaces");
+    await unmarkGameAsFavorite("game with spaces");
+
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "favorites/most-played?libraryOnly=true",
+      expect.anything(),
+      { cache: "no-store" },
+    );
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "favorites/top-rated?libraryOnly=true",
+      expect.anything(),
+      { cache: "no-store" },
+    );
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "favorites/game%20with%20spaces",
+      expect.anything(),
+      expect.objectContaining({
+        method: "PUT",
+        headers: { "x-csrf-token": "csrf-token" },
+      }),
+    );
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "favorites/game%20with%20spaces",
+      expect.anything(),
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  test("builds wishlist reads and protected toggles", async () => {
+    await listWishlistGames();
+    await addGameToWishlist("game with spaces");
+    await removeGameFromWishlist("game with spaces");
+
+    expect(apiFetchMock).toHaveBeenCalledWith("wishlist", expect.anything(), {
+      cache: "no-store",
+    });
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "wishlist/game%20with%20spaces",
+      expect.anything(),
+      expect.objectContaining({
+        method: "PUT",
+        headers: { "x-csrf-token": "csrf-token" },
+      }),
+    );
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "wishlist/game%20with%20spaces",
+      expect.anything(),
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  test("builds social reads and friendship mutations", async () => {
+    await getSocialOverview();
+    await getSocialAttention();
+    await searchSocialUsers("pep ita");
+    await sendFriendRequest("target user");
+    await acceptFriendRequest("relationship id");
+    await rejectFriendRequest("relationship id");
+    await cancelFriendRequest("relationship id");
+    await removeFriend("relationship id");
+    await markFriendRequestsSeen();
+
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "social/users?q=pep%20ita",
+      expect.anything(),
+      { cache: "no-store" },
+    );
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "social/friend-requests",
+      expect.anything(),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ targetUserId: "target user" }),
+      }),
+    );
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "social/friends/relationship%20id",
+      expect.anything(),
+      expect.objectContaining({ method: "DELETE" }),
     );
   });
 

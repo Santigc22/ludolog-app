@@ -60,6 +60,10 @@ const game = {
   visibility: "PUBLIC" as const,
   moderationStatus: "APPROVED" as const,
   isOwnedByViewer: false,
+  ownedCopyCount: 0,
+  globalRating: null,
+  globalRatingCount: 0,
+  viewerRating: null,
   canManageCatalog: false,
   createdAt: "2026-11-01T10:00:00.000Z",
   updatedAt: "2026-11-01T10:00:00.000Z",
@@ -166,6 +170,9 @@ test("registers a match from a visible game with the user and a guest", async ()
   const outcomes = screen.getAllByLabelText("Resultado");
   fireEvent.change(outcomes[0]!, { target: { value: "WIN" } });
   fireEvent.change(outcomes[1]!, { target: { value: "LOSS" } });
+  fireEvent.change(screen.getByLabelText(/rating del juego/i), {
+    target: { value: "7.6" },
+  });
   fireEvent.submit(
     screen.getByRole("button", { name: "Registrar partida" }).closest("form")!,
   );
@@ -176,6 +183,7 @@ test("registers a match from a visible game with the user and a guest", async ()
         gameId,
         status: "COMPLETED",
         visibility: "PRIVATE",
+        rating: 7.6,
         participants: [
           expect.objectContaining({ userId, outcome: "WIN" }),
           expect.objectContaining({ guestName: "Invitada", outcome: "LOSS" }),
@@ -184,6 +192,83 @@ test("registers a match from a visible game with the user and a guest", async ()
     ),
   );
   expect(await screen.findByText("La partida quedó registrada.")).toBeVisible();
+});
+
+test("prefills and updates the user's existing game rating", async () => {
+  getGame.mockResolvedValueOnce({
+    game: { ...game, viewerRating: 8.4 },
+  });
+  render(<MatchWorkspace initialGameId={gameId} />);
+
+  const rating = await screen.findByLabelText(/rating del juego/i);
+  await waitFor(() => expect(rating).toHaveValue(8.4));
+  fireEvent.change(rating, { target: { value: "9.1" } });
+  fireEvent.click(screen.getByRole("button", { name: /adir invitado/ }));
+  fireEvent.change(screen.getByLabelText("Nombre del invitado"), {
+    target: { value: "Invitada" },
+  });
+  fireEvent.submit(
+    screen.getByRole("button", { name: "Registrar partida" }).closest("form")!,
+  );
+
+  await waitFor(() =>
+    expect(createMatch).toHaveBeenCalledWith(
+      expect.objectContaining({ gameId, rating: 9.1 }),
+    ),
+  );
+});
+
+test("synchronizes interactive stars with integer and decimal ratings", async () => {
+  render(<MatchWorkspace initialGameId={gameId} />);
+
+  const rating = await screen.findByLabelText(/rating del juego/i);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Calificar con 5 de 10" }),
+  );
+  expect(rating).toHaveValue(5);
+  expect(
+    screen.getByRole("button", { name: "Calificar con 5 de 10" }),
+  ).toHaveAttribute("aria-pressed", "true");
+
+  fireEvent.change(rating, { target: { value: "6.7" } });
+  const seventhStar = screen.getByRole("button", {
+    name: "Calificar con 7 de 10",
+  });
+  expect(seventhStar.querySelector(".rating-star-fill")).toHaveStyle({
+    "--rating-star-fill": "70%",
+  });
+  expect(
+    screen
+      .getByRole("button", { name: "Calificar con 8 de 10" })
+      .querySelector(".rating-star-fill"),
+  ).toHaveStyle({ "--rating-star-fill": "0%" });
+});
+
+test("shows the 31-minute easter egg after successfully recording that duration", async () => {
+  render(<MatchWorkspace initialGameId={gameId} />);
+
+  await screen.findByText("Sky Team admite 2 participantes.");
+  fireEvent.click(screen.getByRole("button", { name: "Añadir invitado" }));
+  fireEvent.change(screen.getByLabelText("Nombre del invitado"), {
+    target: { value: "Invitada" },
+  });
+  fireEvent.change(screen.getByLabelText("Duración (minutos)"), {
+    target: { value: "31" },
+  });
+  fireEvent.submit(
+    screen.getByRole("button", { name: "Registrar partida" }).closest("form")!,
+  );
+
+  await waitFor(() =>
+    expect(
+      document.querySelector(
+        ".thirty-one-minute-easter-egg-character.is-active",
+      ),
+    ).toBeInTheDocument(),
+  );
+  expect(createMatch).toHaveBeenCalledWith(
+    expect.objectContaining({ durationMinutes: 31 }),
+  );
 });
 
 test("searches the catalog from two characters before selecting a match game", async () => {
@@ -234,6 +319,7 @@ test("creates a planned match without outcomes or scores", async () => {
   expect(outcomes[0]).toHaveValue("NO_RESULT");
   expect(scores[0]).toBeDisabled();
   expect(scores[0]).toHaveValue(null);
+  expect(screen.getByLabelText(/rating del juego/i)).toBeDisabled();
   fireEvent.submit(form);
 
   await waitFor(() =>

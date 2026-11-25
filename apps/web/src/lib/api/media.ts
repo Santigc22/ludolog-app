@@ -4,6 +4,7 @@ import {
 } from "@ludoteca/contracts";
 
 import { apiFetch, readBrowserCookie } from "./client";
+import { notifySessionChanged } from "./auth";
 import { getPublicApiBaseUrl } from "../config/public-env";
 
 export const MAX_IMAGE_UPLOAD_BYTES = 8 * 1024 * 1024;
@@ -37,12 +38,14 @@ export function mediaUrl(
   return `${getPublicApiBaseUrl()}/media/${encodeURIComponent(mediaId)}?variant=${variant}`;
 }
 
-export function uploadOwnAvatar(file: File) {
-  return apiFetch(
+export async function uploadOwnAvatar(file: File) {
+  const response = await apiFetch(
     "profiles/me/avatar",
     OwnProfileResponseSchema,
     uploadOptions(file),
   );
+  notifySessionChanged();
+  return response;
 }
 
 export function uploadGameCover(gameId: string, file: File) {

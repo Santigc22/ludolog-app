@@ -15,6 +15,7 @@ import type {
   GameTaxonomyOptionsResponse,
 } from "@ludoteca/contracts";
 
+import { FavoriteButton } from "../favorites/favorite-button";
 import { AutocompleteInput } from "../forms/tag-autocomplete";
 import { GameSearchField } from "../games/game-search-field";
 import { Pagination } from "../layout/pagination";
@@ -30,6 +31,7 @@ import {
   updateCopy,
 } from "../../lib/api/copies";
 import { getGame, listGameTaxonomyOptions } from "../../lib/api/games";
+import { listFavoriteGames } from "../../lib/api/favorites";
 
 type CopyCondition = Copy["condition"];
 type LoadState = "loading" | "ready" | "error";
@@ -137,6 +139,9 @@ export function CopyInventoryWorkspace({
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [totalItems, setTotalItems] = useState(0);
+  const [favoriteGameIds, setFavoriteGameIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [taxonomyOptions, setTaxonomyOptions] =
     useState<GameTaxonomyOptionsResponse>(emptyTaxonomyOptions);
 
@@ -151,6 +156,20 @@ export function CopyInventoryWorkspace({
       .catch(() => {
         if (active) setTaxonomyOptions(emptyTaxonomyOptions);
       });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void listFavoriteGames()
+      .then(({ games }) => {
+        if (active) {
+          setFavoriteGameIds(new Set(games.map((game) => game.id)));
+        }
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -822,88 +841,110 @@ export function CopyInventoryWorkspace({
           {copies.map((copy) => {
             const alias = copyAlias(copy);
             return (
-              <button
-                key={copy.id}
-                className="copy-card"
-                type="button"
-                onClick={() => void handleSelect(copy.id)}
-                aria-pressed={selected?.id === copy.id}
-              >
-                <span className="copy-card-cover">
-                  {copy.game.coverMediaId ? (
-                    <ManagedImage
-                      key={`${copy.game.id}:${copy.game.coverMediaId}`}
-                      mediaId={copy.game.coverMediaId}
-                      variant="thumbnail"
-                      alt={`Portada de ${copy.game.name}`}
-                      width={320}
-                      height={400}
-                    />
-                  ) : (
-                    <span aria-hidden="true">Sin portada</span>
-                  )}
-                </span>
-
-                <span className="copy-card-body">
-                  <span className="copy-card-top">
-                    <span
-                      className={`copy-lifecycle ${copy.lifecycle === "ACTIVE" ? "copy-lifecycle-active" : "copy-lifecycle-exited"}`}
-                    >
-                      {copy.lifecycle === "ACTIVE" ? "En ludoteca" : "Retirada"}
-                    </span>
-                    <span className="copy-condition">
-                      {conditionLabel(copy.condition)}
-                    </span>
-                  </span>
-
-                  <span className="copy-card-title">{copy.game.name}</span>
-                  {alias ? (
-                    <span className="copy-alias">
-                      Alias: <strong>{alias}</strong>
-                    </span>
-                  ) : null}
-
-                  <span className="copy-card-facts">
-                    <span>{playerLabel(copy.game)}</span>
-                    {copy.edition ? (
-                      <span>
-                        {editionLabel(copy.edition)}
-                        {editionStatusLabel(copy.edition)
-                          ? ` · ${editionStatusLabel(copy.edition)}`
-                          : ""}
-                      </span>
+              <div className="copy-card-shell" key={copy.id}>
+                <button
+                  className="copy-card"
+                  type="button"
+                  onClick={() => void handleSelect(copy.id)}
+                  aria-pressed={selected?.id === copy.id}
+                >
+                  <span className="copy-card-cover">
+                    {copy.game.coverMediaId ? (
+                      <ManagedImage
+                        key={`${copy.game.id}:${copy.game.coverMediaId}`}
+                        mediaId={copy.game.coverMediaId}
+                        variant="thumbnail"
+                        alt={`Portada de ${copy.game.name}`}
+                        width={320}
+                        height={400}
+                      />
                     ) : (
-                      <span>Sin edición específica</span>
+                      <span aria-hidden="true">Sin portada</span>
                     )}
                   </span>
 
-                  {copy.game.mechanics.length > 0 ? (
-                    <span className="taxonomy-group">
-                      <small>Mecánicas</small>
-                      <span className="mechanic-list">
-                        {copy.game.mechanics.map((mechanic) => (
-                          <span key={mechanic}>{mechanic}</span>
-                        ))}
+                  <span className="copy-card-body">
+                    <span className="copy-card-top">
+                      <span
+                        className={`copy-lifecycle ${copy.lifecycle === "ACTIVE" ? "copy-lifecycle-active" : "copy-lifecycle-exited"}`}
+                      >
+                        {copy.lifecycle === "ACTIVE"
+                          ? "En ludoteca"
+                          : "Retirada"}
+                      </span>
+                      <span className="copy-condition">
+                        {conditionLabel(copy.condition)}
                       </span>
                     </span>
-                  ) : null}
-                  {copy.game.categories.length > 0 ? (
-                    <span className="taxonomy-group">
-                      <small>Categorías</small>
-                      <span className="mechanic-list">
-                        {copy.game.categories.map((category) => (
-                          <span key={category}>{category}</span>
-                        ))}
-                      </span>
-                    </span>
-                  ) : null}
 
-                  <span className="copy-card-footer">
-                    <span>Ver detalle</span>
-                    <span aria-hidden="true">→</span>
+                    <span className="copy-card-title">{copy.game.name}</span>
+                    {alias ? (
+                      <span className="copy-alias">
+                        Alias: <strong>{alias}</strong>
+                      </span>
+                    ) : null}
+
+                    <span className="copy-card-facts">
+                      <span>{playerLabel(copy.game)}</span>
+                      <span className="copy-personal-rating">
+                        <span aria-hidden="true">★</span>{" "}
+                        {copy.game.viewerRating === null
+                          ? "Sin calificar"
+                          : `Mi rating: ${copy.game.viewerRating.toFixed(1)} / 10`}
+                      </span>
+                      {copy.edition ? (
+                        <span>
+                          {editionLabel(copy.edition)}
+                          {editionStatusLabel(copy.edition)
+                            ? ` · ${editionStatusLabel(copy.edition)}`
+                            : ""}
+                        </span>
+                      ) : (
+                        <span>Sin edición específica</span>
+                      )}
+                    </span>
+
+                    {copy.game.mechanics.length > 0 ? (
+                      <span className="taxonomy-group">
+                        <small>Mecánicas</small>
+                        <span className="mechanic-list">
+                          {copy.game.mechanics.map((mechanic) => (
+                            <span key={mechanic}>{mechanic}</span>
+                          ))}
+                        </span>
+                      </span>
+                    ) : null}
+                    {copy.game.categories.length > 0 ? (
+                      <span className="taxonomy-group">
+                        <small>Categorías</small>
+                        <span className="mechanic-list">
+                          {copy.game.categories.map((category) => (
+                            <span key={category}>{category}</span>
+                          ))}
+                        </span>
+                      </span>
+                    ) : null}
+
+                    <span className="copy-card-footer">
+                      <span>Ver detalle</span>
+                      <span aria-hidden="true">→</span>
+                    </span>
                   </span>
-                </span>
-              </button>
+                </button>
+                <FavoriteButton
+                  gameId={copy.game.id}
+                  gameName={copy.game.name}
+                  isFavorite={favoriteGameIds.has(copy.game.id)}
+                  onChange={(isFavorite) =>
+                    setFavoriteGameIds((current) => {
+                      const next = new Set(current);
+                      if (isFavorite) next.add(copy.game.id);
+                      else next.delete(copy.game.id);
+                      return next;
+                    })
+                  }
+                />
+              </div>
             );
           })}
         </div>

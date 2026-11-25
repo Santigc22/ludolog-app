@@ -49,8 +49,25 @@ const matchFields = {
   durationMinutes: z.number().int().min(0).max(1_000_000).nullable().optional(),
   location: nullableText(220).optional(),
   notes: nullableText(2_000).optional(),
+  rating: z.number().min(1).max(10).multipleOf(0.1).nullable().optional(),
   participants: z.array(MatchParticipantInputSchema).min(1).max(100),
 };
+
+function validateRatingStatus(
+  value: Readonly<{
+    status?: z.infer<typeof MatchStatusSchema> | undefined;
+    rating?: number | null | undefined;
+  }>,
+  context: z.RefinementCtx,
+) {
+  if (value.rating !== undefined && value.status !== "COMPLETED") {
+    context.addIssue({
+      code: "custom",
+      message: "Only a completed match can update a game rating.",
+      path: ["rating"],
+    });
+  }
+}
 
 function validateParticipantResults(
   value: Readonly<{
@@ -117,6 +134,7 @@ export const CreateMatchRequestSchema = z
   })
   .strict()
   .superRefine(validateParticipantResults)
+  .superRefine(validateRatingStatus)
   .superRefine(validateUniqueRegisteredParticipants);
 
 export const UpdateMatchRequestSchema = z
@@ -134,6 +152,7 @@ export const UpdateMatchRequestSchema = z
       .optional(),
     location: nullableText(220).optional(),
     notes: nullableText(2_000).optional(),
+    rating: z.number().min(1).max(10).multipleOf(0.1).nullable().optional(),
     participants: z
       .array(MatchParticipantInputSchema)
       .min(1)
@@ -145,6 +164,19 @@ export const UpdateMatchRequestSchema = z
     message: "At least one field must be provided.",
   })
   .superRefine(validateParticipantResults)
+  .superRefine((value, context) => {
+    if (
+      value.rating !== undefined &&
+      value.status !== undefined &&
+      value.status !== "COMPLETED"
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Only a completed match can update a game rating.",
+        path: ["rating"],
+      });
+    }
+  })
   .superRefine(validateUniqueRegisteredParticipants);
 
 export const MatchParticipantSchema = z.object({

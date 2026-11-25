@@ -203,6 +203,58 @@ export const profiles = pgTable(
   ],
 );
 
+export const friendships = pgTable(
+  "friendships",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requesterUserId: uuid("requester_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    addresseeUserId: uuid("addressee_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    statusCode: varchar("status_code", { length: 30 }).notNull(),
+    addresseeSeenAt: timestamp("addressee_seen_at", {
+      withTimezone: true,
+      mode: "date",
+      precision: 3,
+    }),
+    acceptedAt: timestamp("accepted_at", {
+      withTimezone: true,
+      mode: "date",
+      precision: 3,
+    }),
+    createdAt: technicalTimestamp("created_at"),
+    updatedAt: technicalTimestamp("updated_at"),
+  },
+  (table) => [
+    uniqueIndex("friendships_user_pair_unique").on(
+      sql`LEAST(${table.requesterUserId}, ${table.addresseeUserId})`,
+      sql`GREATEST(${table.requesterUserId}, ${table.addresseeUserId})`,
+    ),
+    index("friendships_requester_status_idx").on(
+      table.requesterUserId,
+      table.statusCode,
+    ),
+    index("friendships_addressee_status_idx").on(
+      table.addresseeUserId,
+      table.statusCode,
+    ),
+    check(
+      "friendships_distinct_users",
+      sql`${table.requesterUserId} <> ${table.addresseeUserId}`,
+    ),
+    check(
+      "friendships_status_allowed",
+      sql`${table.statusCode} IN ('PENDING', 'ACCEPTED')`,
+    ),
+    check(
+      "friendships_acceptance_consistent",
+      sql`(${table.statusCode} = 'ACCEPTED') = (${table.acceptedAt} IS NOT NULL)`,
+    ),
+  ],
+);
+
 export const userRoles = pgTable(
   "user_roles",
   {
@@ -439,6 +491,63 @@ export const games = pgTable(
     check(
       "games_archive_consistent",
       sql`(${table.moderationStatusCode} = 'ARCHIVED') = (${table.archivedAt} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export const userGameFavorites = pgTable(
+  "user_game_favorites",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    gameId: uuid("game_id")
+      .notNull()
+      .references(() => games.id, { onDelete: "cascade" }),
+    createdAt: technicalTimestamp("created_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.gameId] }),
+    index("user_game_favorites_game_id_idx").on(table.gameId),
+  ],
+);
+
+export const userGameWishlist = pgTable(
+  "user_game_wishlist",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    gameId: uuid("game_id")
+      .notNull()
+      .references(() => games.id, { onDelete: "cascade" }),
+    createdAt: technicalTimestamp("created_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.gameId] }),
+    index("user_game_wishlist_game_id_idx").on(table.gameId),
+  ],
+);
+
+export const userGameRatings = pgTable(
+  "user_game_ratings",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    gameId: uuid("game_id")
+      .notNull()
+      .references(() => games.id, { onDelete: "cascade" }),
+    rating: numeric("rating", { precision: 3, scale: 1 }).notNull(),
+    createdAt: technicalTimestamp("created_at"),
+    updatedAt: technicalTimestamp("updated_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.gameId] }),
+    index("user_game_ratings_game_id_idx").on(table.gameId),
+    check(
+      "user_game_ratings_value_valid",
+      sql`${table.rating} >= 1 AND ${table.rating} <= 10`,
     ),
   ],
 );

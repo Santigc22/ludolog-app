@@ -13,7 +13,10 @@ export default async function GamePage({
     ? requestedReturnTo[0]
     : requestedReturnTo;
   const catalogReturnTo =
-    returnTo === "/catalogo" || returnTo?.startsWith("/catalogo?")
+    returnTo === "/catalogo" ||
+    returnTo === "/favoritos" ||
+    returnTo === "/lista-de-deseos" ||
+    returnTo?.startsWith("/catalogo?")
       ? returnTo
       : "/catalogo";
   return (

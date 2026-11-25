@@ -221,6 +221,7 @@ export const CopyGameReferenceSchema = z.object({
   maxPlayers: z.number().int().min(1),
   mechanics: z.array(z.string().min(1).max(120)),
   categories: z.array(z.string().min(1).max(120)),
+  viewerRating: z.number().min(1).max(10).multipleOf(0.1).nullable(),
 });
 export const CopyEditionReferenceSchema = z.object({
   id: z.uuid(),

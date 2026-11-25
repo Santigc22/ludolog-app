@@ -72,6 +72,7 @@ type CopyListRow = CopyRow &
     game_max_players: number;
     game_mechanics: string[];
     game_categories: string[];
+    game_viewer_rating: string | null;
     edition_name: string | null;
     edition_number: string | null;
     language_code: string | null;
@@ -175,6 +176,8 @@ function mapCopyListItem(row: CopyListRow): CopyListItem {
       maxPlayers: row.game_max_players,
       mechanics: row.game_mechanics,
       categories: row.game_categories,
+      viewerRating:
+        row.game_viewer_rating === null ? null : Number(row.game_viewer_rating),
     },
     edition:
       row.game_edition_id === null
@@ -264,6 +267,19 @@ export async function createCopyInCollection(
     if (selectedGame === undefined) {
       return rollback(client, { kind: "game_not_found" } as const);
     }
+
+    await client.query(
+      `SELECT pg_advisory_xact_lock(
+         hashtext(members.user_id::text), hashtext($2::text)
+       )
+       FROM (
+         SELECT user_id
+         FROM collection_members
+         WHERE collection_id = $1
+         ORDER BY user_id
+       ) AS members`,
+      [collectionId, input.gameId],
+    );
 
     let editionId = input.gameEditionId ?? null;
     let editionProposal: EditionProposalResult | null = null;
@@ -391,6 +407,15 @@ export async function createCopyInCollection(
       throw new Error("Copy insert did not return a row");
     }
 
+    await client.query(
+      `DELETE FROM user_game_wishlist AS wishlist
+       USING collection_members AS members
+       WHERE members.collection_id = $1
+         AND wishlist.user_id = members.user_id
+         AND wishlist.game_id = $2`,
+      [collectionId, input.gameId],
+    );
+
     const history = await client.query<{ id: string }>(
       `INSERT INTO copy_collection_history (
          copy_id, collection_id, changed_by_user_id
@@ -470,6 +495,12 @@ const copyListColumns = `
   games.cover_media_id AS game_cover_media_id,
   games.min_players AS game_min_players,
   games.max_players AS game_max_players,
+  (
+    SELECT user_game_ratings.rating
+    FROM user_game_ratings
+    WHERE user_game_ratings.game_id = games.id
+      AND user_game_ratings.user_id = $2
+  ) AS game_viewer_rating,
   ARRAY(
     SELECT mechanics.name
     FROM game_mechanics
@@ -517,7 +548,9 @@ export async function findCopiesForCollection(
     EXITED: `copies.lifecycle_code = 'EXITED' AND ${membershipCondition}`,
     ALL: membershipCondition,
   }[query.lifecycle];
-  const values: unknown[] = [collectionId];
+  // Reserve $2 for the current user because copyListColumns uses it to
+  // resolve the personal game rating. Dynamic filters therefore start at $3.
+  const values: unknown[] = [collectionId, userId];
   const filters: string[] = [lifecycleCondition];
   if (query.q !== undefined) {
     filters.push(
@@ -582,7 +615,8 @@ export async function findCopiesForCollection(
       `SELECT COUNT(*)::text AS count
        FROM copies
        INNER JOIN games ON games.id = copies.game_id
-       WHERE ${whereCondition}`,
+       WHERE ${whereCondition}
+         AND $2::uuid IS NOT NULL`,
       values,
     ),
   ]);
@@ -1038,6 +1072,27 @@ export async function moveCopyToCollection(
     if (updatedRow === undefined) {
       throw new Error("Moved copy update did not return a row");
     }
+
+    await client.query(
+      `SELECT pg_advisory_xact_lock(
+         hashtext(members.user_id::text), hashtext($2::text)
+       )
+       FROM (
+         SELECT user_id
+         FROM collection_members
+         WHERE collection_id = $1
+         ORDER BY user_id
+       ) AS members`,
+      [input.destinationCollectionId, current.game_id],
+    );
+    await client.query(
+      `DELETE FROM user_game_wishlist AS wishlist
+       USING collection_members AS members
+       WHERE members.collection_id = $1
+         AND wishlist.user_id = members.user_id
+         AND wishlist.game_id = $2`,
+      [input.destinationCollectionId, current.game_id],
+    );
 
     const opened = await client.query<{ id: string }>(
       `INSERT INTO copy_collection_history (

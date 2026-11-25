@@ -14,10 +14,12 @@ import type {
   MatchStatus,
 } from "@ludoteca/contracts";
 
+import { ThirtyOneMinuteEasterEgg } from "../easter-eggs/thirty-one-minute-easter-egg";
 import {
   GameSearchField,
   type GameSearchSelection,
 } from "../games/game-search-field";
+import { GameRatingInput } from "../games/game-rating-input";
 import { Pagination } from "../layout/pagination";
 import { ManagedImage } from "../media/managed-image";
 import { ApiRequestError } from "../../lib/api/client";
@@ -222,6 +224,8 @@ export function MatchWorkspace({
   const [status, setStatus] = useState<MatchStatus>(
     initialPlanningDateTime ? "PLANNED" : "COMPLETED",
   );
+  const [rating, setRating] = useState("");
+  const [ratingTouched, setRatingTouched] = useState(false);
   const [showForm, setShowForm] = useState(
     initialGameId !== undefined ||
       initialCopyId !== undefined ||
@@ -246,6 +250,8 @@ export function MatchWorkspace({
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [detailMatch, setDetailMatch] = useState<Match | null>(null);
+  const [thirtyOneMinuteEasterEggRun, setThirtyOneMinuteEasterEggRun] =
+    useState(0);
 
   const playerRange = selectedGame
     ? selectedGame.minPlayers === selectedGame.maxPlayers
@@ -390,6 +396,8 @@ export function MatchWorkspace({
         if (!active) return;
         setSelectedGame(game);
         setGameChoice({ id: game.id, name: game.name });
+        setRating(game.viewerRating?.toFixed(1) ?? "");
+        setRatingTouched(false);
       })
       .catch(() => {
         if (active) {
@@ -534,6 +542,10 @@ export function MatchWorkspace({
       setCopiesLoading(false);
     }
     if (!nextGameId) setSelectedGame(null);
+    if (!nextGameId) {
+      setRating("");
+      setRatingTouched(false);
+    }
     setSelectedEditionId(
       preserveInitialContext
         ? (initialEditionId ?? sourceCopy?.gameEditionId ?? "")
@@ -635,7 +647,14 @@ export function MatchWorkspace({
       location: String(form.get("location")).trim() || null,
       notes: String(form.get("notes")).trim() || null,
       participants: normalizedParticipants,
+      ...(status === "COMPLETED" && ratingTouched
+        ? { rating: rating.trim() ? Number(rating) : null }
+        : {}),
     };
+    const shouldShowThirtyOneMinuteEasterEgg =
+      common.durationMinutes === 31 &&
+      status !== "PLANNED" &&
+      (!editing || completingPlanned || editing.durationMinutes !== 31);
 
     setPending(true);
     setMessage(null);
@@ -661,6 +680,9 @@ export function MatchWorkspace({
               ? "La partida quedó planeada."
               : "La partida quedó registrada.",
         });
+      }
+      if (shouldShowThirtyOneMinuteEasterEgg) {
+        setThirtyOneMinuteEasterEggRun((run) => run + 1);
       }
       setShowForm(false);
       resetForm({ preserveInitialContext: false });
@@ -731,6 +753,7 @@ export function MatchWorkspace({
 
   return (
     <section className="match-workspace" aria-labelledby="matches-title">
+      <ThirtyOneMinuteEasterEgg run={thirtyOneMinuteEasterEggRun} />
       <header className="collection-heading">
         <div>
           <div className="eyebrow">Tu mesa, tu historial</div>
@@ -785,6 +808,8 @@ export function MatchWorkspace({
                 setGameChoice(game);
                 setSelectedGameId(game?.id ?? "");
                 setSelectedGame(null);
+                setRating("");
+                setRatingTouched(false);
                 setSelectedEditionId("");
                 setSelectedCopyId("");
                 setSourceCopy(null);
@@ -930,6 +955,21 @@ export function MatchWorkspace({
                 <small>Al guardar, la partida quedará como completada.</small>
               ) : null}
             </label>
+            <GameRatingInput
+              value={rating}
+              disabled={status !== "COMPLETED"}
+              hasExistingRating={
+                selectedGame !== null && selectedGame.viewerRating !== null
+              }
+              onChange={(value) => {
+                setRating(value);
+                setRatingTouched(true);
+              }}
+              onRemove={() => {
+                setRating("");
+                setRatingTouched(true);
+              }}
+            />
             <label>
               Visibilidad
               <select

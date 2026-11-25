@@ -73,6 +73,7 @@ export type CreateMatchResult =
   | Readonly<{ kind: "copy_edition_mismatch" }>
   | Readonly<{ kind: "participant_range"; minimum: number; maximum: number }>
   | Readonly<{ kind: "participant_user_not_found" }>
+  | Readonly<{ kind: "rating_not_allowed" }>
   | Readonly<{ kind: "success"; match: Match }>;
 
 export type UpdateMatchResult =
@@ -81,7 +82,30 @@ export type UpdateMatchResult =
   | Readonly<{ kind: "participant_range"; minimum: number; maximum: number }>
   | Readonly<{ kind: "participant_user_not_found" }>
   | Readonly<{ kind: "final_outcome_not_allowed" }>
+  | Readonly<{ kind: "rating_not_allowed" }>
   | Readonly<{ kind: "success"; match: Match }>;
+
+async function updateGameRating(
+  client: PoolClient,
+  userId: string,
+  gameId: string,
+  rating: number | null,
+) {
+  if (rating === null) {
+    await client.query(
+      "DELETE FROM user_game_ratings WHERE user_id = $1 AND game_id = $2",
+      [userId, gameId],
+    );
+    return;
+  }
+  await client.query(
+    `INSERT INTO user_game_ratings (user_id, game_id, rating)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (user_id, game_id) DO UPDATE
+       SET rating = EXCLUDED.rating, updated_at = clock_timestamp()`,
+    [userId, gameId, rating],
+  );
+}
 
 function mapMatch(row: MatchRow): Match {
   return {
@@ -369,6 +393,17 @@ export async function createMatch(
     ) {
       return rollback(client, { kind: "participant_user_not_found" } as const);
     }
+    if (Object.hasOwn(input, "rating")) {
+      if (input.status !== "COMPLETED") {
+        return rollback(client, { kind: "rating_not_allowed" } as const);
+      }
+      await updateGameRating(
+        client,
+        userId,
+        input.gameId,
+        input.rating ?? null,
+      );
+    }
     await client.query(
       `INSERT INTO audit_logs (
          actor_user_id, action, resource_type, resource_id,
@@ -561,6 +596,17 @@ export async function updateMatch(
           kind: "final_outcome_not_allowed",
         } as const);
       }
+    }
+    if (Object.hasOwn(input, "rating")) {
+      if (nextStatus !== "COMPLETED") {
+        return rollback(client, { kind: "rating_not_allowed" } as const);
+      }
+      await updateGameRating(
+        client,
+        userId,
+        current.game_id,
+        input.rating ?? null,
+      );
     }
 
     const assignments: string[] = [];

@@ -25,6 +25,7 @@ export const GameEditionModerationStatusSchema = z.enum([
   "APPROVED",
   "REJECTED",
 ]);
+export const GameRatingSchema = z.number().min(1).max(10).multipleOf(0.1);
 
 export const GameListQuerySchema = PaginationQuerySchema.extend({
   q: z.string().trim().min(1).max(100).optional(),
@@ -70,6 +71,9 @@ export const GameSummarySchema = z.object({
   moderationStatus: GameModerationStatusSchema,
   isOwnedByViewer: z.boolean(),
   ownedCopyCount: z.number().int().nonnegative(),
+  globalRating: GameRatingSchema.nullable(),
+  globalRatingCount: z.number().int().nonnegative(),
+  viewerRating: GameRatingSchema.nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });

@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 
 import {
   ErrorResponseSchema,
+  GameDetailResponseSchema,
   MatchAvailableCopiesResponseSchema,
   MatchListResponseSchema,
   MatchResponseSchema,
@@ -25,11 +26,13 @@ let ownerCookie: string;
 let ownerCsrf: string;
 let strangerId: string;
 let strangerCookie: string;
+let strangerCsrf: string;
 let gameId: string;
 let collectionId: string;
 let copyId: string;
 let matchId: string | null = null;
 let plannedMatchId: string | null = null;
+let strangerMatchId: string | null = null;
 const suffix = randomUUID().slice(0, 8);
 
 async function register(label: string) {
@@ -71,12 +74,13 @@ beforeAll(async () => {
   const stranger = await register("stranger");
   strangerId = stranger.id;
   strangerCookie = stranger.cookie;
+  strangerCsrf = stranger.csrf;
 
   const game = await databasePool.query<{ id: string }>(
     `INSERT INTO games (
        name, min_players, max_players, classification_code,
        visibility_code, moderation_status_code, created_by_user_id
-     ) VALUES ($1, 2, 4, 'PRIVATE', 'PRIVATE', 'DRAFT', $2)
+     ) VALUES ($1, 2, 4, 'OFFICIAL', 'PUBLIC', 'APPROVED', $2)
      RETURNING id`,
     [`Match game ${suffix}`, ownerId],
   );
@@ -126,6 +130,14 @@ afterAll(async () => {
       plannedMatchId,
     ]);
   }
+  if (strangerMatchId !== null) {
+    await databasePool.query("DELETE FROM audit_logs WHERE resource_id = $1", [
+      strangerMatchId,
+    ]);
+    await databasePool.query("DELETE FROM matches WHERE id = $1", [
+      strangerMatchId,
+    ]);
+  }
   await databasePool.query(
     "DELETE FROM copy_collection_history WHERE copy_id = $1",
     [copyId],
@@ -158,6 +170,7 @@ function createRequest(participants: unknown[]) {
       durationMinutes: 75,
       location: "Mesa familiar",
       notes: "Primera partida registrada",
+      rating: 8.4,
       participants,
     }),
   });
@@ -212,6 +225,88 @@ test("creates a match linked to an accessible copy and collection snapshot", asy
     [matchId],
   );
   expect(audit.rows.map(({ action }) => action)).toContain("match.created");
+});
+
+test("keeps one personal rating per game and calculates the global average", async () => {
+  const strangerResponse = await fetch(`${baseUrl}/api/v1/matches`, {
+    method: "POST",
+    headers: {
+      origin: apiConfig.webOrigin,
+      "content-type": "application/json",
+      cookie: strangerCookie,
+      "x-csrf-token": strangerCsrf,
+    },
+    body: JSON.stringify({
+      gameId,
+      startedAt: "2026-11-14T18:30:00.000Z",
+      rating: 6.8,
+      participants: [
+        { userId: strangerId, outcome: "WIN" },
+        { guestName: "Otra persona", outcome: "LOSS" },
+      ],
+    }),
+  });
+  expect(strangerResponse.status).toBe(201);
+  strangerMatchId = MatchResponseSchema.parse(await strangerResponse.json())
+    .match.id;
+
+  const firstDetail = await fetch(`${baseUrl}/api/v1/games/${gameId}`, {
+    headers: { origin: apiConfig.webOrigin, cookie: ownerCookie },
+  });
+  expect(firstDetail.status).toBe(200);
+  expect(
+    GameDetailResponseSchema.parse(await firstDetail.json()).game,
+  ).toMatchObject({
+    viewerRating: 8.4,
+    globalRating: 7.6,
+    globalRatingCount: 2,
+  });
+
+  const updateResponse = await fetch(`${baseUrl}/api/v1/matches/${matchId}`, {
+    method: "PATCH",
+    headers: {
+      origin: apiConfig.webOrigin,
+      "content-type": "application/json",
+      cookie: ownerCookie,
+      "x-csrf-token": ownerCsrf,
+    },
+    body: JSON.stringify({ rating: 9.2 }),
+  });
+  expect(updateResponse.status).toBe(200);
+
+  const updatedDetail = await fetch(`${baseUrl}/api/v1/games/${gameId}`, {
+    headers: { origin: apiConfig.webOrigin, cookie: ownerCookie },
+  });
+  expect(
+    GameDetailResponseSchema.parse(await updatedDetail.json()).game,
+  ).toMatchObject({
+    viewerRating: 9.2,
+    globalRating: 8,
+    globalRatingCount: 2,
+  });
+
+  const removeResponse = await fetch(`${baseUrl}/api/v1/matches/${matchId}`, {
+    method: "PATCH",
+    headers: {
+      origin: apiConfig.webOrigin,
+      "content-type": "application/json",
+      cookie: ownerCookie,
+      "x-csrf-token": ownerCsrf,
+    },
+    body: JSON.stringify({ rating: null }),
+  });
+  expect(removeResponse.status).toBe(200);
+
+  const removedDetail = await fetch(`${baseUrl}/api/v1/games/${gameId}`, {
+    headers: { origin: apiConfig.webOrigin, cookie: ownerCookie },
+  });
+  expect(
+    GameDetailResponseSchema.parse(await removedDetail.json()).game,
+  ).toMatchObject({
+    viewerRating: null,
+    globalRating: 6.8,
+    globalRatingCount: 1,
+  });
 });
 
 test("lists active accessible copies and lets the owner link or unlink one", async () => {

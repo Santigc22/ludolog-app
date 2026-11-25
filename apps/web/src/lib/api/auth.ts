@@ -13,7 +13,7 @@ import { apiFetch, readBrowserCookie } from "./client";
 const jsonHeaders = { "content-type": "application/json" };
 export const SESSION_CHANGED_EVENT = "ludolog:session-changed";
 
-function notifySessionChanged() {
+export function notifySessionChanged() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
   }

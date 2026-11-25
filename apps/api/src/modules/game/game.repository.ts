@@ -42,6 +42,9 @@ type GameRow = Readonly<{
     | "BLOCKED";
   is_owned_by_viewer: boolean;
   owned_copy_count: number;
+  global_rating: string | null;
+  global_rating_count: number;
+  viewer_rating: string | null;
   created_at: Date;
   updated_at: Date;
 }>;
@@ -95,6 +98,9 @@ function mapGame(row: GameRow): GameSummary {
     moderationStatus: row.moderation_status_code,
     isOwnedByViewer: row.is_owned_by_viewer,
     ownedCopyCount: row.owned_copy_count,
+    globalRating: row.global_rating === null ? null : Number(row.global_rating),
+    globalRatingCount: row.global_rating_count,
+    viewerRating: row.viewer_rating === null ? null : Number(row.viewer_rating),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -265,6 +271,22 @@ export async function findVisibleGames(
                 WHERE copies.game_id = games.id
                   AND copies.lifecycle_code = 'ACTIVE'
               ), 0) AS owned_copy_count,
+              CASE WHEN games.visibility_code = 'PUBLIC' THEN (
+                SELECT ROUND(AVG(user_game_ratings.rating), 1)
+                FROM user_game_ratings
+                WHERE user_game_ratings.game_id = games.id
+              ) ELSE NULL END AS global_rating,
+              CASE WHEN games.visibility_code = 'PUBLIC' THEN (
+                SELECT COUNT(*)::integer
+                FROM user_game_ratings
+                WHERE user_game_ratings.game_id = games.id
+              ) ELSE 0 END AS global_rating_count,
+              (
+                SELECT user_game_ratings.rating
+                FROM user_game_ratings
+                WHERE user_game_ratings.game_id = games.id
+                  AND user_game_ratings.user_id = $1
+              ) AS viewer_rating,
               games.created_at, games.updated_at
        FROM games
        WHERE ${visibleGameCondition}
@@ -332,6 +354,22 @@ export async function findVisibleGameDetail(
               WHERE copies.game_id = games.id
                 AND copies.lifecycle_code = 'ACTIVE'
             ), 0) AS owned_copy_count,
+            CASE WHEN games.visibility_code = 'PUBLIC' THEN (
+              SELECT ROUND(AVG(user_game_ratings.rating), 1)
+              FROM user_game_ratings
+              WHERE user_game_ratings.game_id = games.id
+            ) ELSE NULL END AS global_rating,
+            CASE WHEN games.visibility_code = 'PUBLIC' THEN (
+              SELECT COUNT(*)::integer
+              FROM user_game_ratings
+              WHERE user_game_ratings.game_id = games.id
+            ) ELSE 0 END AS global_rating_count,
+            (
+              SELECT user_game_ratings.rating
+              FROM user_game_ratings
+              WHERE user_game_ratings.game_id = games.id
+                AND user_game_ratings.user_id = $1
+            ) AS viewer_rating,
             COALESCE((
               SELECT json_agg(
                 json_build_object(
@@ -433,6 +471,9 @@ export async function createPrivateGame(
                ARRAY[]::text[] AS mechanics,
                ARRAY[]::text[] AS categories,
                true AS is_owned_by_viewer, 0 AS owned_copy_count,
+               NULL::numeric AS global_rating,
+               0::integer AS global_rating_count,
+               NULL::numeric AS viewer_rating,
                created_at, updated_at`,
       [
         input.name,
@@ -502,6 +543,9 @@ async function createPublicGameWithClient(
                  ARRAY[]::text[] AS mechanics,
                  ARRAY[]::text[] AS categories,
                  true AS is_owned_by_viewer, 0 AS owned_copy_count,
+                 NULL::numeric AS global_rating,
+                 0::integer AS global_rating_count,
+                 NULL::numeric AS viewer_rating,
                  created_at, updated_at`,
     [
       input.name,

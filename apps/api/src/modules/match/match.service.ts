@@ -41,6 +41,11 @@ function creationError(
       "A registered participant does not exist.",
       400,
     ],
+    rating_not_allowed: [
+      "MATCH_RATING_NOT_ALLOWED",
+      "Only completed matches can update a game rating.",
+      400,
+    ],
   } as const;
   if (result.kind === "participant_range") {
     throw new ApplicationError({
@@ -125,6 +130,13 @@ export async function updateMatchForUser(
     throw new ApplicationError({
       code: "MATCH_PARTICIPANT_NOT_FOUND",
       message: "A registered participant does not exist.",
+      statusCode: 400,
+    });
+  }
+  if (result.kind === "rating_not_allowed") {
+    throw new ApplicationError({
+      code: "MATCH_RATING_NOT_ALLOWED",
+      message: "Only completed matches can update a game rating.",
       statusCode: 400,
     });
   }

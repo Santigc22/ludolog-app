@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { GameCatalogWorkspace } from "../src/components/games/game-catalog-workspace";
 import { GameDetailWorkspace } from "../src/components/games/game-detail-workspace";
 import { ApiRequestError } from "../src/lib/api/client";
+import { WISHLIST_ATTENTION_EVENT } from "../src/lib/wishlist-attention";
 
 const getCurrentSession = vi.fn();
 const listGames = vi.fn();
@@ -18,6 +19,12 @@ const listCollections = vi.fn();
 const createCopy = vi.fn();
 const uploadGameCover = vi.fn();
 const imageFileError = vi.fn();
+const listFavoriteGames = vi.fn();
+const markGameAsFavorite = vi.fn();
+const unmarkGameAsFavorite = vi.fn();
+const listWishlistGames = vi.fn();
+const addGameToWishlist = vi.fn();
+const removeGameFromWishlist = vi.fn();
 
 vi.mock("../src/lib/api/auth", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/lib/api/auth")>();
@@ -62,6 +69,24 @@ vi.mock("../src/lib/api/media", () => ({
   uploadGameCover: (...arguments_: unknown[]) => uploadGameCover(...arguments_),
 }));
 
+vi.mock("../src/lib/api/favorites", () => ({
+  listFavoriteGames: (...arguments_: unknown[]) =>
+    listFavoriteGames(...arguments_),
+  markGameAsFavorite: (...arguments_: unknown[]) =>
+    markGameAsFavorite(...arguments_),
+  unmarkGameAsFavorite: (...arguments_: unknown[]) =>
+    unmarkGameAsFavorite(...arguments_),
+}));
+
+vi.mock("../src/lib/api/wishlist", () => ({
+  listWishlistGames: (...arguments_: unknown[]) =>
+    listWishlistGames(...arguments_),
+  addGameToWishlist: (...arguments_: unknown[]) =>
+    addGameToWishlist(...arguments_),
+  removeGameFromWishlist: (...arguments_: unknown[]) =>
+    removeGameFromWishlist(...arguments_),
+}));
+
 const game = {
   id: "7f23ee38-31b5-45ec-ab1c-c1906bb1e456",
   name: "Azul",
@@ -82,6 +107,9 @@ const game = {
   moderationStatus: "APPROVED" as const,
   isOwnedByViewer: false,
   ownedCopyCount: 0,
+  globalRating: null,
+  globalRatingCount: 0,
+  viewerRating: null,
   ownedCollections: [],
   canManageCatalog: false,
   createdAt: "2026-09-21T20:00:00.000Z",
@@ -120,6 +148,20 @@ describe("GameCatalogWorkspace", () => {
     window.history.replaceState({}, "", "/catalogo");
     window.sessionStorage.clear();
     getCurrentSession.mockResolvedValue({ user: { roles: ["USER"] } });
+    listFavoriteGames.mockResolvedValue({ games: [] });
+    listWishlistGames.mockResolvedValue({ games: [] });
+    addGameToWishlist.mockImplementation((gameId: string) =>
+      Promise.resolve({ gameId, isWishlisted: true }),
+    );
+    removeGameFromWishlist.mockImplementation((gameId: string) =>
+      Promise.resolve({ gameId, isWishlisted: false }),
+    );
+    markGameAsFavorite.mockImplementation((gameId: string) =>
+      Promise.resolve({ gameId, isFavorite: true }),
+    );
+    unmarkGameAsFavorite.mockImplementation((gameId: string) =>
+      Promise.resolve({ gameId, isFavorite: false }),
+    );
     listGameTaxonomyOptions.mockResolvedValue({
       mechanics: ["Construcción de mazos", "Drafting"],
       categories: ["Cartas", "Mazo de cartas"],
@@ -129,6 +171,67 @@ describe("GameCatalogWorkspace", () => {
       games: [game, privateGame],
       pagination: { page: 1, pageSize: 12, totalItems: 13, totalPages: 2 },
     });
+  });
+
+  test("toggles a favorite from a catalog card", async () => {
+    listFavoriteGames.mockResolvedValue({ games: [game] });
+    render(<GameCatalogWorkspace />);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Quitar de favoritos: Azul",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(unmarkGameAsFavorite).toHaveBeenCalledWith(game.id),
+    );
+    expect(
+      screen.getByRole("button", { name: "Añadir a favoritos: Azul" }),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("toggles wishlist only for games not present in the user's libraries", async () => {
+    listWishlistGames.mockResolvedValue({ games: [game] });
+    listGames.mockResolvedValue({
+      games: [game, { ...privateGame, ownedCopyCount: 2 }],
+      pagination: { page: 1, pageSize: 12, totalItems: 2, totalPages: 1 },
+    });
+    render(<GameCatalogWorkspace />);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Quitar de la lista de deseos: Azul",
+      }),
+    );
+    await waitFor(() =>
+      expect(removeGameFromWishlist).toHaveBeenCalledWith(game.id),
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "Añadir a la lista de deseos: Azul",
+      }),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(
+      screen.queryByRole("button", {
+        name: /lista de deseos: Prototipo familiar/,
+      }),
+    ).toBeNull();
+  });
+
+  test("announces when a game is added to the wishlist", async () => {
+    const listener = vi.fn();
+    window.addEventListener(WISHLIST_ATTENTION_EVENT, listener);
+    render(<GameCatalogWorkspace />);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Añadir a la lista de deseos: Azul",
+      }),
+    );
+
+    await waitFor(() => expect(listener).toHaveBeenCalledOnce());
+    window.removeEventListener(WISHLIST_ATTENTION_EVENT, listener);
   });
 
   test("keeps the public catalog visible but hides creation from visitors", async () => {
@@ -391,6 +494,17 @@ describe("GameCatalogWorkspace", () => {
     expect(
       await screen.findByLabelText("Ya tienes 2 copias en tus ludotecas"),
     ).toBeVisible();
+  });
+
+  test("shows the community rating in the public catalog", async () => {
+    listGames.mockResolvedValueOnce({
+      games: [{ ...game, globalRating: 7.6, globalRatingCount: 24 }],
+      pagination: { page: 1, pageSize: 12, totalItems: 1, totalPages: 1 },
+    });
+    render(<GameCatalogWorkspace />);
+
+    expect(await screen.findByText("7.6 / 10")).toBeVisible();
+    expect(screen.getByText("24 valoraciones")).toBeVisible();
   });
 
   test("rejects an inverted player filter before requesting the API", async () => {
@@ -691,6 +805,24 @@ describe("GameDetailWorkspace", () => {
       screen.getByRole("link", { name: /Abrir ludoteca/ }),
     ).toHaveAttribute("href", `/ludotecas/${collection.id}`);
     expect(window.sessionStorage.getItem("ludolog.catalog-stale")).toBe("1");
+  });
+
+  test("separates the global rating from the viewer's personal rating", async () => {
+    getGame.mockResolvedValueOnce({
+      game: {
+        ...game,
+        globalRating: 7.6,
+        globalRatingCount: 24,
+        viewerRating: 9.4,
+        editions: [],
+      },
+    });
+    render(<GameDetailWorkspace gameId={game.id} />);
+
+    expect(await screen.findByText("Rating global")).toBeVisible();
+    expect(screen.getByText("7.6 / 10")).toBeVisible();
+    expect(screen.getByText("Tu rating")).toBeVisible();
+    expect(screen.getByText("9.4 / 10")).toBeVisible();
   });
 
   test("shows where the viewer owns copies of the game", async () => {

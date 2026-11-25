@@ -14,6 +14,9 @@ const listGames = vi.fn();
 const listGameTaxonomyOptions = vi.fn();
 const getGame = vi.fn();
 const listCollections = vi.fn();
+const listFavoriteGames = vi.fn();
+const markGameAsFavorite = vi.fn();
+const unmarkGameAsFavorite = vi.fn();
 
 vi.mock("../src/lib/api/copies", () => ({
   listCopies: (...arguments_: unknown[]) => listCopies(...arguments_),
@@ -31,6 +34,14 @@ vi.mock("../src/lib/api/games", () => ({
 }));
 vi.mock("../src/lib/api/collections", () => ({
   listCollections: (...arguments_: unknown[]) => listCollections(...arguments_),
+}));
+vi.mock("../src/lib/api/favorites", () => ({
+  listFavoriteGames: (...arguments_: unknown[]) =>
+    listFavoriteGames(...arguments_),
+  markGameAsFavorite: (...arguments_: unknown[]) =>
+    markGameAsFavorite(...arguments_),
+  unmarkGameAsFavorite: (...arguments_: unknown[]) =>
+    unmarkGameAsFavorite(...arguments_),
 }));
 
 const collection = {
@@ -113,6 +124,7 @@ const copy = {
     maxPlayers: game.maxPlayers,
     mechanics: game.mechanics,
     categories: game.categories,
+    viewerRating: 8.7,
   },
   edition: {
     id: edition.id,
@@ -144,6 +156,13 @@ beforeEach(() => {
     copies: [copy],
     pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 },
   });
+  listFavoriteGames.mockResolvedValue({ games: [] });
+  markGameAsFavorite.mockImplementation((gameId: string) =>
+    Promise.resolve({ gameId, isFavorite: true }),
+  );
+  unmarkGameAsFavorite.mockImplementation((gameId: string) =>
+    Promise.resolve({ gameId, isFavorite: false }),
+  );
   getCopy.mockResolvedValue({ copy: detail });
   listGames.mockResolvedValue({
     games: [game],
@@ -169,6 +188,7 @@ test("lists copies and opens their complete detail", async () => {
   ).toBeInTheDocument();
   expect(screen.getByText(/Alias:/)).toBeInTheDocument();
   expect(screen.getByText("Azul familiar")).toBeInTheDocument();
+  expect(screen.getByText("Mi rating: 8.7 / 10")).toBeVisible();
   fireEvent.click(await screen.findByRole("button", { name: /Azul familiar/ }));
   const copyDetail = await screen.findByRole("dialog", {
     name: "Detalle de la copia",
@@ -208,6 +228,22 @@ test("shows a labeled alias even when it matches the game name", async () => {
     await screen.findByText("Azul", { selector: ".copy-card-title" }),
   ).toBeInTheDocument();
   expect(screen.getByText(/Alias:/)).toHaveTextContent("Alias: azul");
+});
+
+test("toggles the game's favorite from a copy card", async () => {
+  listFavoriteGames.mockResolvedValue({ games: [game] });
+  render(<CopyInventoryWorkspace collection={collection} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Quitar de favoritos: Azul" }),
+  );
+
+  await waitFor(() =>
+    expect(unmarkGameAsFavorite).toHaveBeenCalledWith(game.id),
+  );
+  expect(
+    screen.getByRole("button", { name: "Añadir a favoritos: Azul" }),
+  ).toHaveAttribute("aria-pressed", "false");
 });
 
 test("navigates directly to a numbered inventory page", async () => {

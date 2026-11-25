@@ -10,9 +10,11 @@ import type {
   GameTaxonomyOptionsResponse,
 } from "@ludoteca/contracts";
 
+import { FavoriteButton } from "../favorites/favorite-button";
 import { AutocompleteInput, TagAutocomplete } from "../forms/tag-autocomplete";
 import { Pagination } from "../layout/pagination";
 import { ManagedImage } from "../media/managed-image";
+import { WishlistButton } from "../wishlist/wishlist-button";
 import { AdminGameBulkImport } from "./admin-game-bulk-import";
 import { ApiRequestError } from "../../lib/api/client";
 import { getCurrentSession, SESSION_CHANGED_EVENT } from "../../lib/api/auth";
@@ -24,6 +26,8 @@ import {
   listGameTaxonomyOptions,
 } from "../../lib/api/games";
 import { imageFileError, uploadGameCover } from "../../lib/api/media";
+import { listFavoriteGames } from "../../lib/api/favorites";
+import { listWishlistGames } from "../../lib/api/wishlist";
 
 type ViewState = "loading" | "ready" | "error";
 type SessionState = "checking" | "authenticated" | "anonymous";
@@ -151,6 +155,12 @@ export function GameCatalogWorkspace({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [createdGameId, setCreatedGameId] = useState<string | null>(null);
+  const [favoriteGameIds, setFavoriteGameIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [wishlistGameIds, setWishlistGameIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [taxonomyOptions, setTaxonomyOptions] =
     useState<GameTaxonomyOptionsResponse>(emptyTaxonomyOptions);
@@ -191,6 +201,29 @@ export function GameCatalogWorkspace({
       window.removeEventListener(SESSION_CHANGED_EVENT, refreshSession);
     };
   }, []);
+
+  useEffect(() => {
+    if (sessionState !== "authenticated") return;
+    let active = true;
+    void Promise.allSettled([listFavoriteGames(), listWishlistGames()]).then(
+      ([favorites, wishlist]) => {
+        if (!active) return;
+        if (favorites.status === "fulfilled") {
+          setFavoriteGameIds(
+            new Set(favorites.value.games.map((game) => game.id)),
+          );
+        }
+        if (wishlist.status === "fulfilled") {
+          setWishlistGameIds(
+            new Set(wishlist.value.games.map((game) => game.id)),
+          );
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [sessionState]);
 
   useEffect(() => {
     window.history.replaceState(window.history.state, "", currentCatalogHref);
@@ -767,73 +800,122 @@ export function GameCatalogWorkspace({
       {viewState === "ready" && games.length > 0 ? (
         <div className="game-grid">
           {games.map((game) => (
-            <Link
-              className="game-card"
-              href={gameDetailHref(game.id, currentCatalogHref)}
-              key={game.id}
-            >
-              <div className="game-card-cover">
-                {game.ownedCopyCount > 0 ? (
+            <div className="game-card-shell" key={game.id}>
+              <Link
+                className="game-card"
+                href={gameDetailHref(game.id, currentCatalogHref)}
+              >
+                <div className="game-card-cover">
+                  {game.ownedCopyCount > 0 ? (
+                    <span
+                      className="game-owned-indicator"
+                      aria-label={`Ya tienes ${game.ownedCopyCount} ${game.ownedCopyCount === 1 ? "copia" : "copias"} en tus ludotecas`}
+                      title={`En tus ludotecas · ${game.ownedCopyCount} ${game.ownedCopyCount === 1 ? "copia" : "copias"}`}
+                    >
+                      <span aria-hidden="true">✓</span>
+                      {game.ownedCopyCount}
+                    </span>
+                  ) : null}
+                  {game.coverMediaId ? (
+                    <ManagedImage
+                      mediaId={game.coverMediaId}
+                      variant="thumbnail"
+                      alt={`Portada de ${game.name}`}
+                      width={320}
+                      height={400}
+                    />
+                  ) : (
+                    <span aria-hidden="true">Sin portada</span>
+                  )}
+                </div>
+                <div className="collection-card-top">
                   <span
-                    className="game-owned-indicator"
-                    aria-label={`Ya tienes ${game.ownedCopyCount} ${game.ownedCopyCount === 1 ? "copia" : "copias"} en tus ludotecas`}
-                    title={`En tus ludotecas · ${game.ownedCopyCount} ${game.ownedCopyCount === 1 ? "copia" : "copias"}`}
+                    className={`visibility-chip ${game.visibility === "PRIVATE" ? "visibility-private" : "visibility-public"}`}
                   >
-                    <span aria-hidden="true">✓</span>
-                    {game.ownedCopyCount}
+                    {game.visibility === "PRIVATE"
+                      ? "Privado · Tuyo"
+                      : "Catálogo público"}
                   </span>
-                ) : null}
-                {game.coverMediaId ? (
-                  <ManagedImage
-                    mediaId={game.coverMediaId}
-                    variant="thumbnail"
-                    alt={`Portada de ${game.name}`}
-                    width={320}
-                    height={400}
-                  />
-                ) : (
-                  <span aria-hidden="true">Sin portada</span>
-                )}
-              </div>
-              <div className="collection-card-top">
-                <span
-                  className={`visibility-chip ${game.visibility === "PRIVATE" ? "visibility-private" : "visibility-public"}`}
-                >
-                  {game.visibility === "PRIVATE"
-                    ? "Privado · Tuyo"
-                    : "Catálogo público"}
-                </span>
-                {game.publicationYear != null ? (
-                  <span>{game.publicationYear}</span>
-                ) : null}
-              </div>
-              <h2>{game.name}</h2>
-              <p>{game.description ?? "Sin descripción disponible."}</p>
-              {game.mechanics.length > 0 ? (
-                <div className="taxonomy-group">
-                  <small>Mecánicas</small>
-                  <div className="mechanic-list">
-                    {game.mechanics.map((item) => (
-                      <span key={item}>{item}</span>
-                    ))}
-                  </div>
+                  {game.publicationYear != null ? (
+                    <span>{game.publicationYear}</span>
+                  ) : null}
                 </div>
-              ) : null}
-              {game.categories.length > 0 ? (
-                <div className="taxonomy-group">
-                  <small>Categorías</small>
-                  <div className="mechanic-list">
-                    {game.categories.map((item) => (
-                      <span key={item}>{item}</span>
-                    ))}
+                {game.visibility === "PUBLIC" ? (
+                  <div className="game-rating-summary">
+                    <span aria-hidden="true">★</span>
+                    <strong>
+                      {game.globalRating === null
+                        ? "Sin valoraciones"
+                        : `${game.globalRating.toFixed(1)} / 10`}
+                    </strong>
+                    {game.globalRatingCount > 0 ? (
+                      <small>
+                        {game.globalRatingCount}{" "}
+                        {game.globalRatingCount === 1
+                          ? "valoración"
+                          : "valoraciones"}
+                      </small>
+                    ) : null}
                   </div>
-                </div>
+                ) : null}
+                <h2>{game.name}</h2>
+                <p>{game.description ?? "Sin descripción disponible."}</p>
+                {game.mechanics.length > 0 ? (
+                  <div className="taxonomy-group">
+                    <small>Mecánicas</small>
+                    <div className="mechanic-list">
+                      {game.mechanics.map((item) => (
+                        <span key={item}>{item}</span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                {game.categories.length > 0 ? (
+                  <div className="taxonomy-group">
+                    <small>Categorías</small>
+                    <div className="mechanic-list">
+                      {game.categories.map((item) => (
+                        <span key={item}>{item}</span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                <footer>
+                  <span>{playerLabel(game)}</span>
+                  <span>Ver ficha →</span>
+                </footer>
+              </Link>
+              {sessionState === "authenticated" && game.ownedCopyCount === 0 ? (
+                <WishlistButton
+                  gameId={game.id}
+                  gameName={game.name}
+                  isWishlisted={wishlistGameIds.has(game.id)}
+                  onChange={(isWishlisted) =>
+                    setWishlistGameIds((current) => {
+                      const next = new Set(current);
+                      if (isWishlisted) next.add(game.id);
+                      else next.delete(game.id);
+                      return next;
+                    })
+                  }
+                />
               ) : null}
-              <footer>
-                <span>{playerLabel(game)}</span>
-                <span>Ver ficha →</span>
-              </footer>
-            </Link>
+              {sessionState === "authenticated" ? (
+                <FavoriteButton
+                  gameId={game.id}
+                  gameName={game.name}
+                  isFavorite={favoriteGameIds.has(game.id)}
+                  onChange={(isFavorite) =>
+                    setFavoriteGameIds((current) => {
+                      const next = new Set(current);
+                      if (isFavorite) next.add(game.id);
+                      else next.delete(game.id);
+                      return next;
+                    })
+                  }
+                />
+              ) : null}
+            </div>
           ))}
         </div>
       ) : null}

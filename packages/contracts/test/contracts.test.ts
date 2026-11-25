@@ -28,10 +28,18 @@ import {
   MatchListQuerySchema,
   MatchAvailableCopiesQuerySchema,
   MatchAvailableCopiesResponseSchema,
+  MostPlayedFavoritesQuerySchema,
+  MostPlayedFavoritesResponseSchema,
+  TopRatedFavoritesQuerySchema,
+  TopRatedFavoritesResponseSchema,
+  WishlistGameListResponseSchema,
+  WishlistGameResponseSchema,
   UpdateMatchRequestSchema,
   PaginationQuerySchema,
   RegisterRequestSchema,
   RegisterResponseSchema,
+  SendFriendRequestSchema,
+  SocialUserSearchQuerySchema,
   RejectModerationCaseRequestSchema,
   ResourceIdParamsSchema,
   SubmitGameForModerationRequestSchema,
@@ -40,6 +48,71 @@ import {
   UpdateOwnProfileRequestSchema,
   UpdatePublicGameRequestSchema,
 } from "../src/index.js";
+
+test("validates social search and friend request inputs", () => {
+  expect(SocialUserSearchQuerySchema.parse({ q: " pep " })).toEqual({
+    q: "pep",
+  });
+  expect(SocialUserSearchQuerySchema.safeParse({ q: "p" }).success).toBe(false);
+  expect(
+    SendFriendRequestSchema.safeParse({
+      targetUserId: "f393aa06-8b03-44c8-b75a-8e15f59aa7b6",
+    }).success,
+  ).toBe(true);
+});
+
+test("validates favorite ranking filters and play counts", () => {
+  expect(MostPlayedFavoritesQuerySchema.parse({ libraryOnly: "true" })).toEqual(
+    { libraryOnly: true },
+  );
+  expect(MostPlayedFavoritesQuerySchema.parse({})).toEqual({
+    libraryOnly: false,
+  });
+  expect(
+    MostPlayedFavoritesResponseSchema.safeParse({
+      games: [{ game: {}, playCount: 0 }],
+    }).success,
+  ).toBe(false);
+  expect(TopRatedFavoritesQuerySchema.parse({ libraryOnly: "true" })).toEqual({
+    libraryOnly: true,
+  });
+  expect(
+    TopRatedFavoritesResponseSchema.safeParse({
+      games: [{ game: {}, playCount: -1 }],
+    }).success,
+  ).toBe(false);
+});
+
+test("validates wishlist responses", () => {
+  const gameId = "f393aa06-8b03-44c8-b75a-8e15f59aa7b6";
+  expect(
+    WishlistGameResponseSchema.parse({ gameId, isWishlisted: true }),
+  ).toEqual({ gameId, isWishlisted: true });
+  expect(WishlistGameListResponseSchema.parse({ games: [] })).toEqual({
+    games: [],
+  });
+});
+
+test("accepts one-decimal ratings only for completed matches", () => {
+  const base = {
+    gameId: "f393aa06-8b03-44c8-b75a-8e15f59aa7b6",
+    startedAt: "2026-11-24T18:00:00.000Z",
+    participants: [{ guestName: "Ana" }, { guestName: "Luis" }],
+  };
+  expect(CreateMatchRequestSchema.parse({ ...base, rating: 7.6 }).rating).toBe(
+    7.6,
+  );
+  expect(
+    CreateMatchRequestSchema.safeParse({
+      ...base,
+      status: "PLANNED",
+      rating: 7.6,
+    }).success,
+  ).toBe(false);
+  expect(
+    CreateMatchRequestSchema.safeParse({ ...base, rating: 7.65 }).success,
+  ).toBe(false);
+});
 
 test("validates game taxonomy options", () => {
   expect(
@@ -529,6 +602,9 @@ test("normalizes game list queries and validates visible summaries", () => {
           moderationStatus: "APPROVED",
           isOwnedByViewer: false,
           ownedCopyCount: 0,
+          globalRating: 7.6,
+          globalRatingCount: 24,
+          viewerRating: null,
           createdAt: "2026-09-21T20:00:00.000Z",
           updatedAt: "2026-09-21T20:00:00.000Z",
         },
@@ -574,6 +650,9 @@ test("validates game detail parameters and editions", () => {
         moderationStatus: "APPROVED",
         isOwnedByViewer: false,
         ownedCopyCount: 2,
+        globalRating: 7.6,
+        globalRatingCount: 24,
+        viewerRating: 10,
         canManageCatalog: false,
         createdAt: "2026-09-21T20:00:00.000Z",
         updatedAt: "2026-09-21T20:00:00.000Z",

@@ -82,6 +82,12 @@ export function GameDetailWorkspace({
   gameId: string;
   catalogReturnTo?: string | undefined;
 }) {
+  const returnLabel =
+    catalogReturnTo === "/favoritos"
+      ? "Volver a favoritos"
+      : catalogReturnTo === "/lista-de-deseos"
+        ? "Volver a la lista de deseos"
+        : "Volver al catálogo";
   const [viewState, setViewState] = useState<ViewState>("loading");
   const [game, setGame] = useState<GameDetail | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -345,7 +351,7 @@ export function GameDetailWorkspace({
           Puede que no exista o que no tengas permiso para verlo.
         </p>
         <Link className="primary-action link-action" href={catalogReturnTo}>
-          Volver al catálogo
+          {returnLabel}
         </Link>
       </section>
     );
@@ -379,7 +385,7 @@ export function GameDetailWorkspace({
   return (
     <section className="game-detail-workspace">
       <Link className="back-link" href={catalogReturnTo}>
-        ← Volver al catálogo
+        ← {returnLabel}
       </Link>
       <div className="game-detail-grid">
         <aside className="collection-summary">
@@ -402,6 +408,34 @@ export function GameDetailWorkspace({
           </div>
           <h1>{game.name}</h1>
           <p>{game.description ?? "Sin descripción disponible."}</p>
+          <div className="game-rating-panel">
+            {game.visibility === "PUBLIC" ? (
+              <div>
+                <span>Rating global</span>
+                <strong>
+                  <span aria-hidden="true">★</span>{" "}
+                  {game.globalRating === null
+                    ? "Sin valoraciones"
+                    : `${game.globalRating.toFixed(1)} / 10`}
+                </strong>
+                <small>
+                  {game.globalRatingCount === 0
+                    ? "La comunidad aún no lo ha calificado."
+                    : `${game.globalRatingCount} ${game.globalRatingCount === 1 ? "valoración" : "valoraciones"}`}
+                </small>
+              </div>
+            ) : null}
+            <div>
+              <span>Tu rating</span>
+              <strong>
+                <span aria-hidden="true">★</span>{" "}
+                {game.viewerRating === null
+                  ? "Sin calificar"
+                  : `${game.viewerRating.toFixed(1)} / 10`}
+              </strong>
+              <small>Se actualiza al registrar una partida completada.</small>
+            </div>
+          </div>
           {game.ownedCopyCount > 0 ? (
             <div className="game-owned-summary" role="status">
               <span className="game-owned-summary-icon" aria-hidden="true">
