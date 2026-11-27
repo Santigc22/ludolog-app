@@ -13,13 +13,20 @@ export const MatchStatusSchema = z.enum([
 ]);
 export const MatchVisibilitySchema = z.enum(["PRIVATE", "PUBLIC"]);
 export const MatchOutcomeSchema = z.enum(["WIN", "LOSS", "DRAW", "NO_RESULT"]);
+export const MatchInvitationStatusSchema = z.enum([
+  "PENDING",
+  "ACCEPTED",
+  "DECLINED",
+]);
 
 const nullableText = (maximum: number) =>
   z.string().trim().min(1).max(maximum).nullable();
 
 export const MatchParticipantInputSchema = z
   .object({
+    participantId: z.uuid().optional(),
     userId: z.uuid().nullable().optional(),
+    invitedUserId: z.uuid().nullable().optional(),
     guestName: nullableText(160).optional(),
     outcome: MatchOutcomeSchema.optional().default("NO_RESULT"),
     score: z
@@ -32,12 +39,15 @@ export const MatchParticipantInputSchema = z
   .strict()
   .superRefine((value, context) => {
     const identities =
-      Number(value.userId != null) + Number(value.guestName != null);
+      Number(value.userId != null) +
+      Number(value.invitedUserId != null) +
+      Number(value.guestName != null);
     if (identities !== 1) {
       context.addIssue({
         code: "custom",
-        message: "Choose one registered user or one guest name.",
-        path: [value.userId != null ? "guestName" : "userId"],
+        message:
+          "Choose one registered user, one invited friend or one guest name.",
+        path: ["userId"],
       });
     }
   });
@@ -103,7 +113,7 @@ function validateParticipantResults(
   });
 }
 
-function validateUniqueRegisteredParticipants(
+function validateUniqueParticipantIdentities(
   value: Readonly<{
     participants?:
       | Array<z.output<typeof MatchParticipantInputSchema>>
@@ -113,15 +123,21 @@ function validateUniqueRegisteredParticipants(
 ) {
   const seen = new Set<string>();
   value.participants?.forEach((participant, index) => {
-    if (participant.userId == null) return;
-    if (seen.has(participant.userId)) {
+    const identity = participant.userId ?? participant.invitedUserId;
+    if (identity == null) return;
+    if (seen.has(identity)) {
       context.addIssue({
         code: "custom",
-        message: "A registered user can only appear once in a match.",
-        path: ["participants", index, "userId"],
+        message:
+          "A registered or invited user can only appear once in a match.",
+        path: [
+          "participants",
+          index,
+          participant.userId ? "userId" : "invitedUserId",
+        ],
       });
     }
-    seen.add(participant.userId);
+    seen.add(identity);
   });
 }
 
@@ -135,7 +151,7 @@ export const CreateMatchRequestSchema = z
   .strict()
   .superRefine(validateParticipantResults)
   .superRefine(validateRatingStatus)
-  .superRefine(validateUniqueRegisteredParticipants);
+  .superRefine(validateUniqueParticipantIdentities);
 
 export const UpdateMatchRequestSchema = z
   .object({
@@ -177,11 +193,13 @@ export const UpdateMatchRequestSchema = z
       });
     }
   })
-  .superRefine(validateUniqueRegisteredParticipants);
+  .superRefine(validateUniqueParticipantIdentities);
 
 export const MatchParticipantSchema = z.object({
   id: z.uuid(),
   userId: z.uuid().nullable(),
+  invitedUserId: z.uuid().nullable(),
+  invitationStatus: MatchInvitationStatusSchema.nullable(),
   guestName: z.string().nullable(),
   displayName: z.string().min(1).max(160),
   seatOrder: z.number().int().min(1),
@@ -225,6 +243,7 @@ export const MatchSchema = z.object({
   durationMinutes: z.number().int().min(0).nullable(),
   location: z.string().nullable(),
   notes: z.string().nullable(),
+  viewerRating: z.number().min(1).max(10).nullable(),
   participants: z.array(MatchParticipantSchema),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -264,6 +283,22 @@ export const MatchAvailableCopiesResponseSchema = z.object({
   copies: z.array(MatchAvailableCopySchema),
 });
 export const MatchIdParamsSchema = z.object({ matchId: z.uuid() });
+export const MatchInvitationIdParamsSchema = z.object({
+  invitationId: z.uuid(),
+});
+export const MatchInvitationMutationResponseSchema = z.object({
+  invitationId: z.uuid(),
+  status: MatchInvitationStatusSchema,
+});
+export const RateMatchRequestSchema = z
+  .object({
+    rating: z.number().min(1).max(10).multipleOf(0.1).nullable(),
+  })
+  .strict();
+export const RateMatchResponseSchema = z.object({
+  gameId: z.uuid(),
+  rating: z.number().min(1).max(10).nullable(),
+});
 export const MatchResponseSchema = z.object({ match: MatchSchema });
 export const MatchListResponseSchema = z.object({
   matches: z.array(MatchSchema),
@@ -272,6 +307,7 @@ export const MatchListResponseSchema = z.object({
 
 export type MatchStatus = z.infer<typeof MatchStatusSchema>;
 export type MatchOutcome = z.infer<typeof MatchOutcomeSchema>;
+export type MatchInvitationStatus = z.infer<typeof MatchInvitationStatusSchema>;
 export type MatchParticipantInput = z.input<typeof MatchParticipantInputSchema>;
 export type NormalizedMatchParticipantInput = z.output<
   typeof MatchParticipantInputSchema
@@ -294,5 +330,13 @@ export type MatchAvailableCopiesResponse = z.infer<
   typeof MatchAvailableCopiesResponseSchema
 >;
 export type MatchIdParams = z.infer<typeof MatchIdParamsSchema>;
+export type MatchInvitationIdParams = z.infer<
+  typeof MatchInvitationIdParamsSchema
+>;
+export type MatchInvitationMutationResponse = z.infer<
+  typeof MatchInvitationMutationResponseSchema
+>;
+export type RateMatchRequest = z.infer<typeof RateMatchRequestSchema>;
+export type RateMatchResponse = z.infer<typeof RateMatchResponseSchema>;
 export type MatchResponse = z.infer<typeof MatchResponseSchema>;
 export type MatchListResponse = z.infer<typeof MatchListResponseSchema>;

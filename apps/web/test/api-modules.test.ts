@@ -77,6 +77,12 @@ import {
   searchSocialUsers,
   sendFriendRequest,
 } from "../src/lib/api/social";
+import {
+  getNotificationAttention,
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+} from "../src/lib/api/notifications";
 
 const apiFetchMock = vi.mocked(apiFetch);
 const readBrowserCookieMock = vi.mocked(readBrowserCookie);
@@ -396,6 +402,24 @@ describe("typed API modules", () => {
       "social/friends/relationship%20id",
       expect.anything(),
       expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  test("builds notification reads and read mutations", async () => {
+    await listNotifications({ page: 2, pageSize: 10, unreadOnly: true });
+    await getNotificationAttention();
+    await markNotificationRead("notification id");
+    await markAllNotificationsRead();
+
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "notifications?page=2&pageSize=10&unreadOnly=true",
+      expect.anything(),
+      { cache: "no-store" },
+    );
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "notifications/notification%20id/read",
+      expect.anything(),
+      expect.objectContaining({ method: "POST" }),
     );
   });
 

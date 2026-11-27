@@ -2,10 +2,14 @@ import {
   CreateMatchRequestSchema,
   MatchAvailableCopiesResponseSchema,
   MatchListResponseSchema,
+  MatchInvitationMutationResponseSchema,
   MatchResponseSchema,
+  RateMatchRequestSchema,
+  RateMatchResponseSchema,
   UpdateMatchRequestSchema,
   type CreateMatchRequest,
   type MatchListQuery,
+  type RateMatchRequest,
   type UpdateMatchRequest,
 } from "@ludoteca/contracts";
 
@@ -63,6 +67,46 @@ export function updateMatch(matchId: string, input: UpdateMatchRequest) {
     MatchResponseSchema,
     {
       method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        "x-csrf-token": readBrowserCookie("XSRF-TOKEN") ?? "",
+      },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+function respondToMatchInvitation(
+  invitationId: string,
+  action: "accept" | "decline",
+) {
+  return apiFetch(
+    `match-invitations/${encodeURIComponent(invitationId)}/${action}`,
+    MatchInvitationMutationResponseSchema,
+    {
+      method: "POST",
+      headers: {
+        "x-csrf-token": readBrowserCookie("XSRF-TOKEN") ?? "",
+      },
+    },
+  );
+}
+
+export function acceptMatchInvitation(invitationId: string) {
+  return respondToMatchInvitation(invitationId, "accept");
+}
+
+export function declineMatchInvitation(invitationId: string) {
+  return respondToMatchInvitation(invitationId, "decline");
+}
+
+export function rateMatch(matchId: string, input: RateMatchRequest) {
+  const body = RateMatchRequestSchema.parse(input);
+  return apiFetch(
+    `matches/${encodeURIComponent(matchId)}/rating`,
+    RateMatchResponseSchema,
+    {
+      method: "PUT",
       headers: {
         "content-type": "application/json",
         "x-csrf-token": readBrowserCookie("XSRF-TOKEN") ?? "",

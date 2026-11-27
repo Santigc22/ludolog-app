@@ -1,6 +1,7 @@
 import {
   CollectionIdParamsSchema,
   CollectionListQuerySchema,
+  PublicCollectionGameQuerySchema,
   CreateCollectionRequestSchema,
   UpdateCollectionRequestSchema,
   type CollectionDetailResponse,
@@ -8,6 +9,7 @@ import {
   type CollectionListResponse,
   type CreateCollectionResponse,
   type ErrorResponse,
+  type PublicCollectionGameListResponse,
 } from "@ludoteca/contracts";
 import type { RequestHandler } from "express";
 
@@ -16,6 +18,7 @@ import {
   createCollectionForUser,
   archiveCollectionForUser,
   getCollectionForViewer,
+  getPublicCollectionGames,
   listCollectionsForUser,
   updateCollectionForUser,
 } from "./collection.service.js";
@@ -78,6 +81,25 @@ export const getCollection: RequestHandler<
 
   response.setHeader("Cache-Control", "no-store");
   response.status(200).json(result);
+};
+
+export const listPublicCollectionGames: RequestHandler<
+  CollectionIdParams,
+  PublicCollectionGameListResponse | ErrorResponse
+> = async (request, response) => {
+  const params = CollectionIdParamsSchema.safeParse(request.params);
+  const query = PublicCollectionGameQuerySchema.safeParse(request.query);
+  if (!params.success || !query.success) {
+    throw new ApplicationError({
+      code: "VALIDATION_ERROR",
+      message: "The request is invalid.",
+      statusCode: 400,
+    });
+  }
+  response.setHeader("Cache-Control", "no-store");
+  response
+    .status(200)
+    .json(await getPublicCollectionGames(params.data.collectionId, query.data));
 };
 
 export const updateCollection: RequestHandler<

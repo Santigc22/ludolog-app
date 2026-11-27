@@ -1,10 +1,15 @@
 import type {
   NormalizedUpdateOwnProfileRequest,
   OwnProfileResponse,
+  PublicProfileResponse,
 } from "@ludoteca/contracts";
 
 import { ApplicationError } from "../../errors/application-error.js";
-import { findOwnProfile, updateOwnProfile } from "./profile.repository.js";
+import {
+  findOwnProfile,
+  findPublicProfileForViewer,
+  updateOwnProfile,
+} from "./profile.repository.js";
 
 function missingProfile(): ApplicationError {
   return new ApplicationError({
@@ -23,6 +28,15 @@ export async function getProfileForUser(
     throw missingProfile();
   }
 
+  return { profile };
+}
+
+export async function getVisibleProfileForUser(
+  username: string,
+  viewerUserId: string,
+): Promise<PublicProfileResponse> {
+  const profile = await findPublicProfileForViewer(username, viewerUserId);
+  if (profile === null) throw missingProfile();
   return { profile };
 }
 

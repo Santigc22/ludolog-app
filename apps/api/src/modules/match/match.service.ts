@@ -2,6 +2,8 @@ import type {
   MatchAvailableCopiesResponse,
   MatchListQuery,
   MatchListResponse,
+  MatchInvitationMutationResponse,
+  RateMatchResponse,
   MatchResponse,
   NormalizedCreateMatchRequest,
   NormalizedUpdateMatchRequest,
@@ -13,6 +15,8 @@ import {
   findAvailableCopiesForMatch,
   findMatch,
   findMatches,
+  respondToMatchInvitation,
+  rateAccessibleMatch,
   updateMatch,
 } from "./match.repository.js";
 
@@ -57,6 +61,49 @@ function creationError(
   }
   const [code, message, statusCode] = errors[result.kind];
   throw new ApplicationError({ code, message, statusCode });
+}
+
+export async function respondToMatchInvitationForUser(
+  invitationId: string,
+  userId: string,
+  decision: "ACCEPTED" | "DECLINED",
+): Promise<MatchInvitationMutationResponse> {
+  const result = await respondToMatchInvitation(invitationId, userId, decision);
+  if (result.kind === "success") return result.response;
+  if (result.kind === "invitation_not_found") {
+    throw new ApplicationError({
+      code: "MATCH_INVITATION_NOT_FOUND",
+      message: "The match invitation does not exist.",
+      statusCode: 404,
+    });
+  }
+  throw new ApplicationError({
+    code: "MATCH_INVITATION_ALREADY_RESPONDED",
+    message: "The match invitation was already answered.",
+    statusCode: 409,
+    details: { status: result.status },
+  });
+}
+
+export async function rateMatchForUser(
+  matchId: string,
+  userId: string,
+  rating: number | null,
+): Promise<RateMatchResponse> {
+  const result = await rateAccessibleMatch(matchId, userId, rating);
+  if (result.kind === "success") return result.response;
+  if (result.kind === "match_not_found") {
+    throw new ApplicationError({
+      code: "MATCH_NOT_FOUND",
+      message: "The match does not exist.",
+      statusCode: 404,
+    });
+  }
+  throw new ApplicationError({
+    code: "MATCH_RATING_NOT_ALLOWED",
+    message: "Only a completed match can be used to rate its game.",
+    statusCode: 400,
+  });
 }
 
 export async function createMatchForUser(

@@ -257,9 +257,13 @@ a {
 .nav-user-menu-options .nav-social-option {
   position: relative;
 }
+.nav-user-menu-options .nav-notifications-option {
+  position: relative;
+}
 .favorites-attention-dot-menu,
 .wishlist-attention-dot-menu,
-.social-attention-dot-menu {
+.social-attention-dot-menu,
+.notifications-attention-dot-menu {
   margin-left: auto;
   border-color: #fff;
 }
@@ -1233,6 +1237,244 @@ a {
 .archive-zone p {
   margin: 0;
 }
+.collection-sharing-panel {
+  display: grid;
+  gap: 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: clamp(1.25rem, 4vw, 2rem);
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgb(45 52 45 / 6%);
+}
+.collection-sharing-panel > header h2,
+.collection-sharing-panel > header p {
+  margin: 0;
+}
+.collection-sharing-panel > header h2 {
+  margin-top: 0.3rem;
+  font-family: Georgia, serif;
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  font-weight: 500;
+}
+.collection-sharing-panel > header p {
+  margin-top: 0.4rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.collection-invite-form {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(9rem, 0.4fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+  border-radius: 0.8rem;
+  padding: 1rem;
+  background: #f2f7f3;
+}
+.collection-invite-form label,
+.collection-member-card label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+.collection-invite-form select,
+.collection-member-card select {
+  min-height: 2.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  padding: 0.5rem 0.65rem;
+  background: white;
+  color: var(--ink);
+}
+.collection-member-list {
+  display: grid;
+  gap: 0.65rem;
+}
+.collection-member-card {
+  display: grid;
+  grid-template-columns: auto minmax(10rem, 1fr) minmax(8rem, auto) auto;
+  gap: 0.75rem;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.65rem;
+}
+.collection-member-card > div {
+  display: grid;
+  gap: 0.15rem;
+}
+.collection-member-card small {
+  color: var(--muted);
+}
+.collection-member-avatar,
+.collection-member-avatar-image,
+.collection-member-avatar-placeholder {
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 999px;
+}
+.collection-member-avatar-image {
+  object-fit: cover;
+}
+.collection-member-avatar-placeholder {
+  background: var(--forest);
+  color: white;
+  font-weight: 900;
+}
+.collection-member-role {
+  border-radius: 999px;
+  padding: 0.35rem 0.55rem;
+  background: #edf3ee;
+  color: var(--forest);
+  font-size: 0.7rem;
+  font-weight: 850;
+}
+.collection-pending-invitations {
+  display: grid;
+  gap: 0.55rem;
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+.collection-pending-invitations > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: center;
+}
+.public-profile,
+.public-profile-collections,
+.public-collection-games {
+  display: grid;
+  gap: 1.5rem;
+}
+.public-profile-hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: clamp(1.25rem, 4vw, 2.5rem);
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: clamp(1.25rem, 4vw, 2.25rem);
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgb(45 52 45 / 6%);
+}
+.public-profile-hero h1,
+.public-profile-hero p,
+.public-profile-collections header h2,
+.public-profile-collections header p,
+.public-collection-games header h2,
+.public-collection-games header p {
+  margin: 0;
+}
+.public-profile-hero h1,
+.public-profile-collections header h2,
+.public-collection-games header h2 {
+  margin-top: 0.3rem;
+  font-family: Georgia, serif;
+  font-weight: 500;
+}
+.public-profile-hero .primary-action {
+  margin-top: 1rem;
+}
+.public-profile-avatar,
+.public-profile-avatar .avatar-image,
+.public-profile-avatar .avatar-placeholder {
+  width: clamp(7rem, 18vw, 9rem);
+  height: clamp(7rem, 18vw, 9rem);
+  border-radius: 999px;
+}
+.public-profile-avatar .avatar-image {
+  object-fit: cover;
+}
+.public-profile-location {
+  margin-top: 0.65rem !important;
+  color: var(--muted);
+}
+.public-profile-collections,
+.public-collection-games {
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: clamp(1.25rem, 4vw, 2rem);
+  background: var(--surface);
+}
+.public-profile-collections header p,
+.public-collection-games header p {
+  margin-top: 0.4rem;
+  color: var(--muted);
+}
+.public-profile-collection-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem;
+}
+.public-profile-collection-card {
+  display: grid;
+  gap: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  padding: 1rem;
+  background: #fbfcfa;
+}
+.public-profile-collection-card h3,
+.public-profile-collection-card p {
+  margin: 0.5rem 0 0;
+}
+.public-profile-collection-card p {
+  color: var(--muted);
+}
+.public-profile-collection-card footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: center;
+}
+.public-collection-games > header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: end;
+}
+.public-collection-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: end;
+}
+.public-collection-search label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+.public-collection-search input {
+  min-height: 2.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  background: white;
+}
+.public-copy-count {
+  position: absolute;
+  z-index: 1;
+  top: 0.65rem;
+  right: 0.65rem;
+  border-radius: 999px;
+  padding: 0.35rem 0.55rem;
+  background: rgb(29 73 55 / 92%);
+  color: white;
+  font-size: 0.68rem;
+  font-weight: 850;
+}
+.public-game-grid .game-card-cover {
+  position: relative;
+}
 .archive-zone p {
   margin-top: 0.35rem;
   color: var(--muted);
@@ -1778,6 +2020,114 @@ a {
   color: var(--forest-dark);
   font-size: 0.72rem;
   font-weight: 850;
+}
+.notifications-workspace {
+  display: grid;
+  gap: 1.5rem;
+}
+.notification-list {
+  display: grid;
+  gap: 0.85rem;
+}
+.notification-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 1rem;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  padding: 1rem;
+  background: #fff;
+  box-shadow: 0 7px 22px rgb(32 54 41 / 6%);
+}
+.notification-card-unread {
+  border-color: #a9c8b7;
+  background: #f2f8f4;
+  box-shadow: 0 8px 24px rgb(31 107 79 / 10%);
+}
+.notification-avatar {
+  display: grid;
+  width: 3.15rem;
+  height: 3.15rem;
+  overflow: hidden;
+  place-items: center;
+  border: 2px solid #d9e4dc;
+  border-radius: 999px;
+  background: #edf4ee;
+}
+.notification-avatar-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.notification-avatar-placeholder {
+  color: var(--forest-dark);
+  font-family: Georgia, serif;
+  font-size: 1.2rem;
+  font-weight: 900;
+}
+.notification-content {
+  display: grid;
+  min-width: 0;
+  gap: 0.28rem;
+}
+.notification-content > div {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.notification-content h2,
+.notification-content p {
+  margin: 0;
+}
+.notification-content .notification-match-context {
+  color: var(--forest);
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+.notification-content h2 {
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+.notification-content > div > span {
+  border-radius: 999px;
+  padding: 0.2rem 0.42rem;
+  background: var(--forest);
+  color: #fff;
+  font-size: 0.58rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.notification-content p {
+  color: #46564d;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+.notification-content small {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+.notification-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.notification-actions button {
+  min-height: 2.45rem;
+}
+@media (max-width: 48rem) {
+  .notification-card {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+  .notification-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
 }
 .game-detail-workspace {
   display: grid;
@@ -2773,6 +3123,29 @@ a {
 .participant-row:last-child {
   border-bottom: 0;
 }
+.participant-identity-fields {
+  display: grid;
+  gap: 0.55rem;
+}
+.participant-invitation-status {
+  color: var(--forest);
+  font-size: 0.72rem;
+  font-weight: 750;
+  line-height: 1.35;
+}
+.participant-invitation-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+.match-participant-invitation {
+  display: block;
+  margin-top: 0.1rem;
+  color: var(--forest);
+  font-size: 0.62rem;
+  font-weight: 800;
+}
 .participant-row label,
 .match-history-heading label {
   display: grid;
@@ -3103,17 +3476,34 @@ a {
   font-weight: 750;
 }
 .match-detail-participants,
-.match-detail-notes {
+.match-detail-notes,
+.match-detail-personal-rating {
   display: grid;
   gap: 0.65rem;
 }
 .match-detail-participants h3,
-.match-detail-notes h3 {
+.match-detail-notes h3,
+.match-detail-personal-rating h3 {
   margin: 0;
   color: var(--forest-dark);
   font-family: Georgia, serif;
   font-size: 1.25rem;
   font-weight: 500;
+}
+.match-detail-personal-rating {
+  border: 1px solid #c8d8cc;
+  border-radius: 0.8rem;
+  padding: 1rem;
+  background: #f2f7f3;
+}
+.match-detail-personal-rating > div > p {
+  margin: 0.3rem 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.match-detail-personal-rating > .primary-action {
+  justify-self: start;
 }
 .match-detail-actions {
   display: flex;
@@ -3842,6 +4232,19 @@ a {
   .profile-shell,
   .collection-detail-grid {
     grid-template-columns: 1fr;
+  }
+  .collection-invite-form,
+  .collection-member-card {
+    grid-template-columns: 1fr;
+  }
+  .collection-member-card {
+    justify-items: start;
+  }
+  .public-profile-hero {
+    grid-template-columns: 1fr;
+  }
+  .public-profile-avatar {
+    justify-self: center;
   }
   .game-detail-grid {
     grid-template-columns: 1fr;

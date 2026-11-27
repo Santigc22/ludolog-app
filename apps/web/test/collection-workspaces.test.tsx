@@ -14,6 +14,19 @@ const createCollection = vi.fn();
 const getCollection = vi.fn();
 const updateCollection = vi.fn();
 const archiveCollection = vi.fn();
+const getCollectionSharing = vi.fn();
+const inviteCollectionMember = vi.fn();
+const cancelCollectionInvitation = vi.fn();
+const updateCollectionMemberRole = vi.fn();
+const removeCollectionMember = vi.fn();
+const leaveCollection = vi.fn();
+const listPublicCollectionGames = vi.fn();
+const getSocialOverview = vi.fn();
+const push = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
+}));
 
 vi.mock("../src/lib/api/collections", () => ({
   listCollections: (...arguments_: unknown[]) => listCollections(...arguments_),
@@ -24,6 +37,24 @@ vi.mock("../src/lib/api/collections", () => ({
     updateCollection(...arguments_),
   archiveCollection: (...arguments_: unknown[]) =>
     archiveCollection(...arguments_),
+  getCollectionSharing: (...arguments_: unknown[]) =>
+    getCollectionSharing(...arguments_),
+  inviteCollectionMember: (...arguments_: unknown[]) =>
+    inviteCollectionMember(...arguments_),
+  cancelCollectionInvitation: (...arguments_: unknown[]) =>
+    cancelCollectionInvitation(...arguments_),
+  updateCollectionMemberRole: (...arguments_: unknown[]) =>
+    updateCollectionMemberRole(...arguments_),
+  removeCollectionMember: (...arguments_: unknown[]) =>
+    removeCollectionMember(...arguments_),
+  leaveCollection: (...arguments_: unknown[]) => leaveCollection(...arguments_),
+  listPublicCollectionGames: (...arguments_: unknown[]) =>
+    listPublicCollectionGames(...arguments_),
+}));
+
+vi.mock("../src/lib/api/social", () => ({
+  getSocialOverview: (...arguments_: unknown[]) =>
+    getSocialOverview(...arguments_),
 }));
 
 const collection = {
@@ -208,7 +239,70 @@ describe("CollectionDetailWorkspace", () => {
     getCollection.mockResolvedValue({
       collection: { ...collection, canEdit: true },
     });
+    getCollectionSharing.mockResolvedValue({
+      viewerRole: "OWNER",
+      canManageMembers: true,
+      members: [
+        {
+          user: {
+            id: collection.createdByUserId,
+            username: "owner",
+            displayName: "Propietario",
+            avatarMediaId: null,
+          },
+          role: "OWNER",
+          joinedAt: "2026-09-21T20:00:00.000Z",
+        },
+      ],
+      pendingInvitations: [],
+    });
+    listPublicCollectionGames.mockResolvedValue({
+      games: [],
+      pagination: { page: 1, pageSize: 24, totalItems: 0, totalPages: 0 },
+    });
+    getSocialOverview.mockResolvedValue({
+      friends: [],
+      incomingRequests: [],
+      outgoingRequests: [],
+    });
     vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  test("invites an available friend as a reader", async () => {
+    const friendId = "286e6b17-55f8-43a5-9977-cb06a39d1442";
+    getSocialOverview.mockResolvedValue({
+      friends: [
+        {
+          relationshipId: "8c25539a-adac-4fd1-9a38-2f54178be8a9",
+          user: {
+            id: friendId,
+            username: "pepita",
+            displayName: "Pepita",
+            avatarMediaId: null,
+          },
+          friendsSince: "2026-11-25T15:00:00.000Z",
+        },
+      ],
+      incomingRequests: [],
+      outgoingRequests: [],
+    });
+    inviteCollectionMember.mockResolvedValue({
+      invitationId: "b41ae277-2910-4816-a5de-27d8dfc9a624",
+      status: "PENDING",
+    });
+    render(<CollectionDetailWorkspace collectionId={collection.id} />);
+
+    const friendSelect = await screen.findByLabelText("Amigo");
+    fireEvent.change(friendSelect, { target: { value: friendId } });
+    fireEvent.click(screen.getByRole("button", { name: "Invitar" }));
+
+    await waitFor(() => {
+      expect(inviteCollectionMember).toHaveBeenCalledWith(collection.id, {
+        userId: friendId,
+        role: "VIEWER",
+      });
+    });
+    expect(await screen.findByText("La invitación fue enviada.")).toBeVisible();
   });
 
   test("edits metadata when the API grants capability", async () => {
@@ -295,7 +389,7 @@ describe("CollectionDetailWorkspace", () => {
     expect(
       await screen.findByText("Puedes consultar este espacio"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Visitante")).toBeInTheDocument();
+    expect(screen.getByText("Visitante público")).toBeInTheDocument();
     first.unmount();
 
     getCollection.mockResolvedValueOnce({

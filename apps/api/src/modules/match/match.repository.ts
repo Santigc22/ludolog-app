@@ -3,6 +3,9 @@ import type {
   MatchAvailableCopiesResponse,
   MatchListQuery,
   MatchListResponse,
+  MatchInvitationMutationResponse,
+  MatchInvitationStatus,
+  RateMatchResponse,
   MatchOutcome,
   NormalizedCreateMatchRequest,
   NormalizedMatchParticipantInput,
@@ -15,6 +18,8 @@ import { databasePool } from "../../infrastructure/database/index.js";
 type MatchParticipantJson = Readonly<{
   id: string;
   userId: string | null;
+  invitedUserId: string | null;
+  invitationStatus: MatchInvitationStatus | null;
   guestName: string | null;
   displayName: string;
   seatOrder: number;
@@ -42,6 +47,7 @@ type MatchRow = Readonly<{
   duration_minutes: number | null;
   location_text: string | null;
   notes: string | null;
+  viewer_rating: string | number | null;
   participants: MatchParticipantJson[];
   created_at: Date;
   updated_at: Date;
@@ -66,6 +72,13 @@ type AccessibleCopyRow = Readonly<{
   collection_name: string;
 }>;
 
+type PreservedInvitation = Readonly<{
+  invitation_id: string;
+  participant_id: string;
+  invited_user_id: string;
+  status_code: MatchInvitationStatus;
+}>;
+
 export type CreateMatchResult =
   | Readonly<{ kind: "game_not_found" }>
   | Readonly<{ kind: "edition_not_found" }>
@@ -84,6 +97,22 @@ export type UpdateMatchResult =
   | Readonly<{ kind: "final_outcome_not_allowed" }>
   | Readonly<{ kind: "rating_not_allowed" }>
   | Readonly<{ kind: "success"; match: Match }>;
+
+export type RespondToMatchInvitationResult =
+  | Readonly<{ kind: "invitation_not_found" }>
+  | Readonly<{
+      kind: "already_responded";
+      status: MatchInvitationStatus;
+    }>
+  | Readonly<{
+      kind: "success";
+      response: MatchInvitationMutationResponse;
+    }>;
+
+export type RateMatchResult =
+  | Readonly<{ kind: "match_not_found" }>
+  | Readonly<{ kind: "rating_not_allowed" }>
+  | Readonly<{ kind: "success"; response: RateMatchResponse }>;
 
 async function updateGameRating(
   client: PoolClient,
@@ -107,7 +136,7 @@ async function updateGameRating(
   );
 }
 
-function mapMatch(row: MatchRow): Match {
+function mapMatch(row: MatchRow, viewerUserId: string): Match {
   return {
     id: row.id,
     game: {
@@ -134,17 +163,18 @@ function mapMatch(row: MatchRow): Match {
     durationMinutes: row.duration_minutes,
     location: row.location_text,
     notes: row.notes,
+    viewerRating: row.viewer_rating === null ? null : Number(row.viewer_rating),
     participants: row.participants.map((participant) => ({
       ...participant,
       score: participant.score === null ? null : Number(participant.score),
     })),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
-    canEdit: true,
+    canEdit: row.created_by_user_id === viewerUserId,
   };
 }
 
-const matchSelect = `
+const matchSelect = (viewerParameter: number) => `
   SELECT matches.id, matches.game_id, games.name AS game_name,
          games.cover_media_id AS game_cover_media_id,
          games.min_players AS game_min_players,
@@ -157,12 +187,20 @@ const matchSelect = `
          matches.created_by_user_id, matches.status_code,
          matches.visibility_code, matches.started_at,
          matches.duration_minutes, matches.location_text, matches.notes,
+         (
+           SELECT user_game_ratings.rating
+           FROM user_game_ratings
+           WHERE user_game_ratings.user_id = $${viewerParameter}
+             AND user_game_ratings.game_id = matches.game_id
+         ) AS viewer_rating,
          matches.created_at, matches.updated_at,
          COALESCE(
            json_agg(
              json_build_object(
                'id', match_participants.id,
                'userId', match_participants.user_id,
+               'invitedUserId', match_participant_invitations.invited_user_id,
+               'invitationStatus', match_participant_invitations.status_code,
                'guestName', match_participants.guest_name,
                'displayName', match_participants.display_name_snapshot,
                'seatOrder', match_participants.seat_order,
@@ -177,7 +215,9 @@ const matchSelect = `
   LEFT JOIN game_editions ON game_editions.id = matches.game_edition_id
   LEFT JOIN copies ON copies.id = matches.copy_id
   LEFT JOIN collections ON collections.id = matches.collection_id
-  LEFT JOIN match_participants ON match_participants.match_id = matches.id`;
+  LEFT JOIN match_participants ON match_participants.match_id = matches.id
+  LEFT JOIN match_participant_invitations
+    ON match_participant_invitations.match_participant_id = match_participants.id`;
 
 const matchGroupBy = `
   GROUP BY matches.id, games.id, game_editions.id, copies.id, collections.id`;
@@ -188,12 +228,20 @@ async function findMatchWithClient(
   userId: string,
 ): Promise<Match | null> {
   const result = await client.query<MatchRow>(
-    `${matchSelect}
-     WHERE matches.id = $1 AND matches.created_by_user_id = $2
+    `${matchSelect(2)}
+     WHERE matches.id = $1 AND (
+       matches.created_by_user_id = $2 OR EXISTS (
+         SELECT 1
+         FROM match_participant_invitations AS viewer_invitations
+         WHERE viewer_invitations.match_id = matches.id
+           AND viewer_invitations.invited_user_id = $2
+           AND viewer_invitations.status_code = 'ACCEPTED'
+       )
+     )
      ${matchGroupBy}`,
     [matchId, userId],
   );
-  return result.rows[0] === undefined ? null : mapMatch(result.rows[0]);
+  return result.rows[0] === undefined ? null : mapMatch(result.rows[0], userId);
 }
 
 async function insertParticipants(
@@ -201,12 +249,30 @@ async function insertParticipants(
   matchId: string,
   actorUserId: string,
   participants: NormalizedMatchParticipantInput[],
+  preservedInvitations = new Map<string, PreservedInvitation>(),
 ): Promise<boolean> {
   const userIds = participants.flatMap(({ userId }) =>
     userId == null ? [] : [userId],
   );
+  if (userIds.some((userId) => userId !== actorUserId)) return false;
+  const invitedUserIds = participants.flatMap(({ invitedUserId }) =>
+    invitedUserId == null ? [] : [invitedUserId],
+  );
+  if (invitedUserIds.includes(actorUserId)) return false;
+  const preservedInvitedUserIds = [
+    ...new Set(
+      participants.flatMap((participant) => {
+        if (!participant.participantId) return [];
+        const preserved = preservedInvitations.get(participant.participantId);
+        return preserved &&
+          preserved.invited_user_id === participant.invitedUserId
+          ? [preserved.invited_user_id]
+          : [];
+      }),
+    ),
+  ];
   const users =
-    userIds.length === 0
+    userIds.length + invitedUserIds.length === 0
       ? []
       : (
           await client.query<{
@@ -219,34 +285,112 @@ async function insertParticipants(
              FROM users
              LEFT JOIN profiles ON profiles.user_id = users.id
              WHERE users.id = ANY($1::uuid[])
-               AND users.id = $2
-               AND users.status_code = 'ACTIVE'`,
-            [userIds, actorUserId],
+               AND users.status_code = 'ACTIVE'
+               AND (
+                 users.id = $2 OR users.id = ANY($3::uuid[]) OR EXISTS (
+                   SELECT 1 FROM friendships
+                   WHERE friendships.status_code = 'ACCEPTED'
+                     AND (
+                       (friendships.requester_user_id = $2
+                        AND friendships.addressee_user_id = users.id)
+                       OR
+                       (friendships.addressee_user_id = $2
+                        AND friendships.requester_user_id = users.id)
+                     )
+                 )
+               )`,
+            [
+              [...new Set([...userIds, ...invitedUserIds])],
+              actorUserId,
+              preservedInvitedUserIds,
+            ],
           )
         ).rows;
   const names = new Map(users.map((user) => [user.id, user.display_name]));
-  if (names.size !== new Set(userIds).size) return false;
+  if (names.size !== new Set([...userIds, ...invitedUserIds]).size)
+    return false;
 
   for (const [index, participant] of participants.entries()) {
-    const displayName =
-      participant.userId == null
+    const preserved = participant.participantId
+      ? preservedInvitations.get(participant.participantId)
+      : undefined;
+    if (preserved && preserved.invited_user_id !== participant.invitedUserId) {
+      return false;
+    }
+    const invitationStatus = participant.invitedUserId
+      ? (preserved?.status_code ?? "PENDING")
+      : null;
+    const linkedUserId =
+      invitationStatus === "ACCEPTED"
+        ? participant.invitedUserId!
+        : participant.userId;
+    const displayName = participant.invitedUserId
+      ? names.get(participant.invitedUserId)!
+      : participant.userId == null
         ? participant.guestName!
         : names.get(participant.userId)!;
-    await client.query(
+    const inserted = await client.query<{ id: string }>(
       `INSERT INTO match_participants (
          match_id, user_id, guest_name, display_name_snapshot,
          seat_order, outcome_type_code, score_numeric
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id`,
       [
         matchId,
-        participant.userId ?? null,
-        participant.guestName ?? null,
+        linkedUserId ?? null,
+        linkedUserId == null ? (participant.guestName ?? displayName) : null,
         displayName,
         index + 1,
         participant.outcome,
         participant.score ?? null,
       ],
     );
+    if (participant.invitedUserId) {
+      const invitation = await client.query<{ id: string }>(
+        `INSERT INTO match_participant_invitations (
+           match_id, match_participant_id, invited_user_id,
+           invited_by_user_id, status_code, responded_at
+         ) VALUES ($1, $2, $3, $4, $5::varchar,
+                   CASE WHEN $5::varchar = 'PENDING'
+                     THEN NULL ELSE clock_timestamp() END)
+         RETURNING id`,
+        [
+          matchId,
+          inserted.rows[0]!.id,
+          participant.invitedUserId,
+          actorUserId,
+          invitationStatus,
+        ],
+      );
+      if (preserved) {
+        await client.query(
+          `UPDATE notifications SET resource_id = $1
+           WHERE resource_type = 'MATCH_INVITATION' AND resource_id = $2`,
+          [invitation.rows[0]!.id, preserved.invitation_id],
+        );
+      }
+      if (invitationStatus === "PENDING") {
+        await client.query(
+          `INSERT INTO notifications (
+             recipient_user_id, actor_user_id, type_code,
+             resource_type, resource_id, dedupe_key
+           ) VALUES ($1, $2, 'MATCH_INVITATION_RECEIVED',
+                     'MATCH_INVITATION', $3, $4)
+           ON CONFLICT (recipient_user_id, dedupe_key)
+             WHERE dedupe_key IS NOT NULL
+           DO UPDATE SET actor_user_id = EXCLUDED.actor_user_id,
+                         resource_id = EXCLUDED.resource_id,
+                         read_at = NULL,
+                         created_at = clock_timestamp()`,
+          [
+            participant.invitedUserId,
+            actorUserId,
+            invitation.rows[0]!.id,
+            `match-invitation:${matchId}:${participant.invitedUserId}`,
+          ],
+        );
+      }
+    }
   }
   return true;
 }
@@ -442,7 +586,15 @@ export async function findMatches(
   userId: string,
   query: MatchListQuery,
 ): Promise<MatchListResponse> {
-  const filters: string[] = ["matches.created_by_user_id = $1"];
+  const filters: string[] = [
+    `(matches.created_by_user_id = $1 OR EXISTS (
+       SELECT 1
+       FROM match_participant_invitations AS viewer_invitations
+       WHERE viewer_invitations.match_id = matches.id
+         AND viewer_invitations.invited_user_id = $1
+         AND viewer_invitations.status_code = 'ACCEPTED'
+     ))`,
+  ];
   const values: unknown[] = [userId];
   if (query.gameId !== undefined) {
     filters.push(`matches.game_id = $${values.push(query.gameId)}`);
@@ -461,7 +613,7 @@ export async function findMatches(
   const itemValues = [...values, query.pageSize, offset];
   const [items, count] = await Promise.all([
     databasePool.query<MatchRow>(
-      `${matchSelect}
+      `${matchSelect(1)}
        WHERE ${where}
        ${matchGroupBy}
        ORDER BY matches.started_at DESC, matches.id DESC
@@ -475,7 +627,7 @@ export async function findMatches(
   ]);
   const totalItems = Number(count.rows[0]?.count ?? 0);
   return {
-    matches: items.rows.map(mapMatch),
+    matches: items.rows.map((row) => mapMatch(row, userId)),
     pagination: {
       page: query.page,
       pageSize: query.pageSize,
@@ -490,6 +642,58 @@ export async function findMatch(
   userId: string,
 ): Promise<Match | null> {
   return findMatchWithClient(databasePool, matchId, userId);
+}
+
+export async function rateAccessibleMatch(
+  matchId: string,
+  userId: string,
+  rating: number | null,
+): Promise<RateMatchResult> {
+  const client = await databasePool.connect();
+  try {
+    await client.query("BEGIN");
+    const found = await client.query<{
+      game_id: string;
+      status_code: Match["status"];
+    }>(
+      `SELECT matches.game_id, matches.status_code
+       FROM matches
+       WHERE matches.id = $1 AND (
+         matches.created_by_user_id = $2 OR EXISTS (
+           SELECT 1 FROM match_participant_invitations
+           WHERE match_participant_invitations.match_id = matches.id
+             AND match_participant_invitations.invited_user_id = $2
+             AND match_participant_invitations.status_code = 'ACCEPTED'
+         )
+       )
+       FOR SHARE OF matches`,
+      [matchId, userId],
+    );
+    const match = found.rows[0];
+    if (!match) {
+      return rollback(client, { kind: "match_not_found" } as const);
+    }
+    if (match.status_code !== "COMPLETED") {
+      return rollback(client, { kind: "rating_not_allowed" } as const);
+    }
+    await updateGameRating(client, userId, match.game_id, rating);
+    await client.query(
+      `INSERT INTO audit_logs (
+         actor_user_id, action, resource_type, resource_id, context
+       ) VALUES ($1, 'game.personal_rating.updated', 'GAME', $2, $3::jsonb)`,
+      [userId, match.game_id, JSON.stringify({ matchId, rating })],
+    );
+    await client.query("COMMIT");
+    return {
+      kind: "success",
+      response: { gameId: match.game_id, rating },
+    };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function findAvailableCopiesForMatch(
@@ -662,11 +866,40 @@ export async function updateMatch(
       );
     }
     if (input.participants !== undefined) {
+      const previousInvitations = await client.query<PreservedInvitation>(
+        `SELECT id AS invitation_id,
+                match_participant_id AS participant_id, invited_user_id,
+                status_code
+         FROM match_participant_invitations
+         WHERE match_id = $1`,
+        [matchId],
+      );
+      const preservedInvitations = new Map(
+        previousInvitations.rows.map((invitation) => [
+          invitation.participant_id,
+          invitation,
+        ]),
+      );
+      if (previousInvitations.rows.length > 0) {
+        await client.query(
+          `UPDATE notifications
+           SET read_at = COALESCE(read_at, clock_timestamp())
+           WHERE type_code = 'MATCH_INVITATION_RECEIVED'
+             AND resource_id = ANY($1::uuid[])`,
+          [previousInvitations.rows.map(({ invitation_id }) => invitation_id)],
+        );
+      }
       await client.query("DELETE FROM match_participants WHERE match_id = $1", [
         matchId,
       ]);
       if (
-        !(await insertParticipants(client, matchId, userId, input.participants))
+        !(await insertParticipants(
+          client,
+          matchId,
+          userId,
+          input.participants,
+          preservedInvitations,
+        ))
       ) {
         return rollback(client, {
           kind: "participant_user_not_found",
@@ -683,6 +916,106 @@ export async function updateMatch(
     const match = await findMatchWithClient(client, matchId, userId);
     if (match === null) throw new Error("Updated match disappeared");
     return { kind: "success", match };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function respondToMatchInvitation(
+  invitationId: string,
+  userId: string,
+  decision: "ACCEPTED" | "DECLINED",
+): Promise<RespondToMatchInvitationResult> {
+  const client = await databasePool.connect();
+  try {
+    await client.query("BEGIN");
+    const found = await client.query<{
+      id: string;
+      match_id: string;
+      match_participant_id: string;
+      invited_by_user_id: string;
+      status_code: MatchInvitationStatus;
+    }>(
+      `SELECT id, match_id, match_participant_id, invited_by_user_id,
+              status_code
+       FROM match_participant_invitations
+       WHERE id = $1 AND invited_user_id = $2
+       FOR UPDATE`,
+      [invitationId, userId],
+    );
+    const invitation = found.rows[0];
+    if (!invitation) {
+      return rollback(client, { kind: "invitation_not_found" } as const);
+    }
+    if (invitation.status_code !== "PENDING") {
+      return rollback(client, {
+        kind: "already_responded",
+        status: invitation.status_code,
+      } as const);
+    }
+
+    if (decision === "ACCEPTED") {
+      await client.query(
+        `UPDATE match_participants
+         SET user_id = $1, guest_name = NULL
+         WHERE id = $2`,
+        [userId, invitation.match_participant_id],
+      );
+    }
+    await client.query(
+      `UPDATE match_participant_invitations
+       SET status_code = $1, responded_at = clock_timestamp(),
+           updated_at = clock_timestamp()
+       WHERE id = $2`,
+      [decision, invitationId],
+    );
+    await client.query(
+      `UPDATE notifications
+       SET read_at = COALESCE(read_at, clock_timestamp())
+       WHERE recipient_user_id = $1
+         AND type_code = 'MATCH_INVITATION_RECEIVED'
+         AND resource_id = $2`,
+      [userId, invitationId],
+    );
+    await client.query(
+      `INSERT INTO notifications (
+         recipient_user_id, actor_user_id, type_code,
+         resource_type, resource_id, dedupe_key
+       ) VALUES ($1, $2, $3, 'MATCH_INVITATION', $4, $5)
+       ON CONFLICT (recipient_user_id, dedupe_key)
+         WHERE dedupe_key IS NOT NULL
+       DO NOTHING`,
+      [
+        invitation.invited_by_user_id,
+        userId,
+        decision === "ACCEPTED"
+          ? "MATCH_INVITATION_ACCEPTED"
+          : "MATCH_INVITATION_DECLINED",
+        invitationId,
+        `match-invitation-response:${invitationId}`,
+      ],
+    );
+    await client.query(
+      `INSERT INTO audit_logs (
+         actor_user_id, action, resource_type, resource_id, context
+       ) VALUES ($1, $2, 'MATCH_INVITATION', $3, $4::jsonb)`,
+      [
+        userId,
+        decision === "ACCEPTED"
+          ? "match.invitation.accepted"
+          : "match.invitation.declined",
+        invitationId,
+        JSON.stringify({ matchId: invitation.match_id }),
+      ],
+    );
+    await client.query("COMMIT");
+    return {
+      kind: "success",
+      response: { invitationId, status: decision },
+    };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

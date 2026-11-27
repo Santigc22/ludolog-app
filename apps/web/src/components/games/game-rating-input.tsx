@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import { useState } from "react";
 
 type GameRatingInputProperties = Readonly<{
+  inputId?: string;
   value: string;
   disabled: boolean;
   hasExistingRating: boolean;
@@ -17,6 +18,7 @@ function numericRating(value: string) {
 }
 
 export function GameRatingInput({
+  inputId = "match-game-rating",
   value,
   disabled,
   hasExistingRating,
@@ -29,7 +31,7 @@ export function GameRatingInput({
 
   return (
     <div className="rating-field">
-      <label htmlFor="match-game-rating">Tu rating del juego (opcional)</label>
+      <label htmlFor={inputId}>Tu rating del juego (opcional)</label>
       <div
         className="rating-stars"
         role="group"
@@ -74,7 +76,7 @@ export function GameRatingInput({
       </div>
       <span className="rating-input-row">
         <input
-          id="match-game-rating"
+          id={inputId}
           name="rating"
           type="number"
           min={1}

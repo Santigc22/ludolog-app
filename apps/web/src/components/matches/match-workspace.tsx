@@ -12,6 +12,8 @@ import type {
   MatchAvailableCopy,
   MatchOutcome,
   MatchStatus,
+  MatchInvitationStatus,
+  SocialFriend,
 } from "@ludoteca/contracts";
 
 import { ThirtyOneMinuteEasterEgg } from "../easter-eggs/thirty-one-minute-easter-egg";
@@ -26,17 +28,22 @@ import { ApiRequestError } from "../../lib/api/client";
 import { getCurrentSession } from "../../lib/api/auth";
 import { getCopy } from "../../lib/api/copies";
 import { getGame } from "../../lib/api/games";
+import { getSocialOverview } from "../../lib/api/social";
 import {
   createMatch,
   listAvailableMatchCopies,
   listMatches,
+  rateMatch,
   updateMatch,
 } from "../../lib/api/matches";
 
 type LoadState = "loading" | "ready" | "anonymous" | "error";
 type ParticipantDraft = {
   key: number;
+  participantId: string | undefined;
   userId: string | null;
+  invitedUserId: string | null;
+  invitationStatus: MatchInvitationStatus | null;
   guestName: string;
   displayName: string;
   outcome: MatchOutcome;
@@ -62,6 +69,16 @@ const visibilityLabels = {
   PRIVATE: "Privada",
   PUBLIC: "Pública",
 } as const;
+
+const invitationStatusLabels: Record<MatchInvitationStatus, string> = {
+  PENDING: "Invitación pendiente",
+  ACCEPTED: "Invitación aceptada",
+  DECLINED: "Invitación rechazada",
+};
+
+function socialUserLabel(friend: SocialFriend) {
+  return friend.user.displayName?.trim() || friend.user.username;
+}
 
 const cardParticipantLimit = 3;
 
@@ -128,7 +145,10 @@ function participantFromSession(
 ): ParticipantDraft {
   return {
     key,
+    participantId: undefined,
     userId: session.user.id,
+    invitedUserId: null,
+    invitationStatus: null,
     guestName: "",
     displayName: session.user.profile.displayName ?? session.user.username,
     outcome: "NO_RESULT",
@@ -139,7 +159,10 @@ function participantFromSession(
 function guestParticipant(key: number): ParticipantDraft {
   return {
     key,
+    participantId: undefined,
     userId: null,
+    invitedUserId: null,
+    invitationStatus: null,
     guestName: "",
     displayName: "Invitado",
     outcome: "NO_RESULT",
@@ -221,6 +244,8 @@ export function MatchWorkspace({
     initialGameId !== undefined || initialCopyId !== undefined,
   );
   const [participants, setParticipants] = useState<ParticipantDraft[]>([]);
+  const [friends, setFriends] = useState<SocialFriend[]>([]);
+  const [friendsLoading, setFriendsLoading] = useState(true);
   const [status, setStatus] = useState<MatchStatus>(
     initialPlanningDateTime ? "PLANNED" : "COMPLETED",
   );
@@ -250,6 +275,10 @@ export function MatchWorkspace({
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [detailMatch, setDetailMatch] = useState<Match | null>(null);
+  const [detailRating, setDetailRating] = useState("");
+  const [detailRatingPending, setDetailRatingPending] = useState(false);
+  const [detailRatingMessage, setDetailRatingMessage] =
+    useState<Message | null>(null);
   const [thirtyOneMinuteEasterEggRun, setThirtyOneMinuteEasterEggRun] =
     useState(0);
 
@@ -323,6 +352,24 @@ export function MatchWorkspace({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (loadState !== "ready") return;
+    let active = true;
+    void getSocialOverview()
+      .then(({ friends: acceptedFriends }) => {
+        if (active) setFriends(acceptedFriends);
+      })
+      .catch(() => {
+        if (active) setFriends([]);
+      })
+      .finally(() => {
+        if (active) setFriendsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadState]);
 
   useEffect(() => {
     if (loadState !== "ready") return;
@@ -480,6 +527,63 @@ export function MatchWorkspace({
     setDetailMatch(null);
   }
 
+  function openDetail(match: Match) {
+    setDetailRating(match.viewerRating?.toFixed(1) ?? "");
+    setDetailRatingMessage(null);
+    setDetailMatch(match);
+  }
+
+  async function saveDetailRating() {
+    if (!detailMatch || detailMatch.status !== "COMPLETED") return;
+    const normalized = detailRating.trim().replace(",", ".");
+    const nextRating = normalized ? Number(normalized) : null;
+    if (
+      nextRating !== null &&
+      (!Number.isFinite(nextRating) || nextRating < 1 || nextRating > 10)
+    ) {
+      setDetailRatingMessage({
+        kind: "error",
+        text: "La calificación debe estar entre 1,0 y 10,0.",
+      });
+      return;
+    }
+    setDetailRatingPending(true);
+    setDetailRatingMessage(null);
+    try {
+      const response = await rateMatch(detailMatch.id, { rating: nextRating });
+      setDetailMatch((current) =>
+        current ? { ...current, viewerRating: response.rating } : current,
+      );
+      setMatches((current) =>
+        current.map((match) =>
+          match.game.id === response.gameId
+            ? { ...match, viewerRating: response.rating }
+            : match,
+        ),
+      );
+      setSelectedGame((current) =>
+        current?.id === response.gameId
+          ? { ...current, viewerRating: response.rating }
+          : current,
+      );
+      setDetailRating(response.rating?.toFixed(1) ?? "");
+      setDetailRatingMessage({
+        kind: "success",
+        text:
+          response.rating === null
+            ? "Quitamos tu calificación personal."
+            : "Guardamos tu calificación personal.",
+      });
+    } catch {
+      setDetailRatingMessage({
+        kind: "error",
+        text: "No pudimos guardar tu calificación.",
+      });
+    } finally {
+      setDetailRatingPending(false);
+    }
+  }
+
   function clearHistoryGameFilter() {
     setGameFilter("");
     setFetchedHistoryGameName(null);
@@ -610,7 +714,10 @@ export function MatchWorkspace({
     setParticipants(
       match.participants.map((participant) => ({
         key: keySequence.current++,
+        participantId: participant.id,
         userId: participant.userId,
+        invitedUserId: participant.invitedUserId,
+        invitationStatus: participant.invitationStatus,
         guestName: participant.guestName ?? "",
         displayName: participant.displayName,
         outcome: participant.outcome,
@@ -625,9 +732,15 @@ export function MatchWorkspace({
     if (!selectedGame || participants.length === 0) return;
     const form = new FormData(event.currentTarget);
     const normalizedParticipants = participants.map((participant) => ({
-      userId: participant.userId,
+      ...(participant.participantId
+        ? { participantId: participant.participantId }
+        : {}),
+      userId: participant.invitedUserId ? null : participant.userId,
+      invitedUserId: participant.invitedUserId,
       guestName:
-        participant.userId === null ? participant.guestName.trim() : null,
+        participant.userId === null && participant.invitedUserId === null
+          ? participant.guestName.trim()
+          : null,
       outcome: status === "COMPLETED" ? participant.outcome : "NO_RESULT",
       score:
         status === "PLANNED"
@@ -714,8 +827,13 @@ export function MatchWorkspace({
       await updateMatch(match.id, {
         status: "CANCELLED",
         participants: match.participants.map((participant) => ({
-          userId: participant.userId,
-          guestName: participant.guestName,
+          participantId: participant.id,
+          userId: participant.invitedUserId ? null : participant.userId,
+          invitedUserId: participant.invitedUserId,
+          guestName:
+            participant.userId === null && participant.invitedUserId === null
+              ? participant.guestName
+              : null,
           outcome: "NO_RESULT",
           score: participant.score,
         })),
@@ -755,7 +873,7 @@ export function MatchWorkspace({
     <section className="match-workspace" aria-labelledby="matches-title">
       <ThirtyOneMinuteEasterEgg run={thirtyOneMinuteEasterEggRun} />
       <header className="collection-heading">
-        <div>
+        <div className="participant-identity">
           <div className="eyebrow">Tu mesa, tu historial</div>
           <h1 id="matches-title">Partidas</h1>
           <p className="lead">
@@ -1014,25 +1132,115 @@ export function MatchWorkspace({
               {participants.map((participant, index) => (
                 <div className="participant-row" key={participant.key}>
                   <span className="participant-seat">{index + 1}</span>
-                  {participant.userId ? (
+                  {participant.userId === session.user.id &&
+                  !participant.invitedUserId ? (
                     <label>
                       Participante
                       <input value={participant.displayName} disabled />
                     </label>
                   ) : (
-                    <label>
-                      Nombre del invitado
-                      <input
-                        value={participant.guestName}
-                        maxLength={160}
-                        required
-                        onChange={(event) =>
-                          updateParticipant(participant.key, {
-                            guestName: event.target.value,
-                          })
-                        }
-                      />
-                    </label>
+                    <div className="participant-identity-fields">
+                      <label>
+                        Vincular amigo (opcional)
+                        <select
+                          value={participant.invitedUserId ?? ""}
+                          disabled={
+                            friendsLoading ||
+                            participant.invitationStatus === "ACCEPTED"
+                          }
+                          onChange={(event) => {
+                            const invitedUserId = event.target.value || null;
+                            const friend = friends.find(
+                              ({ user }) => user.id === invitedUserId,
+                            );
+                            updateParticipant(participant.key, {
+                              invitedUserId,
+                              invitationStatus: null,
+                              userId: null,
+                              guestName: friend
+                                ? socialUserLabel(friend)
+                                : participant.guestName,
+                              displayName: friend
+                                ? socialUserLabel(friend)
+                                : "Invitado",
+                            });
+                          }}
+                        >
+                          <option value="">
+                            {friendsLoading
+                              ? "Cargando amistades…"
+                              : "Mantener como invitado local"}
+                          </option>
+                          {participant.invitedUserId &&
+                          !friends.some(
+                            ({ user }) => user.id === participant.invitedUserId,
+                          ) ? (
+                            <option value={participant.invitedUserId}>
+                              {participant.displayName}
+                            </option>
+                          ) : null}
+                          {friends
+                            .filter(
+                              ({ user }) =>
+                                user.id === participant.invitedUserId ||
+                                !participants.some(
+                                  (other) =>
+                                    other.key !== participant.key &&
+                                    (other.userId === user.id ||
+                                      other.invitedUserId === user.id),
+                                ),
+                            )
+                            .map((friend) => (
+                              <option
+                                key={friend.user.id}
+                                value={friend.user.id}
+                              >
+                                {socialUserLabel(friend)} (@
+                                {friend.user.username})
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      {participant.invitedUserId ? (
+                        <div className="participant-invitation-feedback">
+                          <small className="participant-invitation-status">
+                            {participant.invitationStatus
+                              ? invitationStatusLabels[
+                                  participant.invitationStatus
+                                ]
+                              : "Recibirá una invitación al guardar la partida."}
+                          </small>
+                          {participant.invitationStatus === "DECLINED" ? (
+                            <button
+                              className="text-filter-action"
+                              type="button"
+                              onClick={() =>
+                                updateParticipant(participant.key, {
+                                  participantId: undefined,
+                                  invitationStatus: null,
+                                })
+                              }
+                            >
+                              Volver a invitar
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <label>
+                          Nombre del invitado
+                          <input
+                            value={participant.guestName}
+                            maxLength={160}
+                            required
+                            onChange={(event) =>
+                              updateParticipant(participant.key, {
+                                guestName: event.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                      )}
+                    </div>
                   )}
                   <label>
                     Resultado
@@ -1069,7 +1277,10 @@ export function MatchWorkspace({
                   <button
                     className="text-filter-action"
                     type="button"
-                    disabled={participants.length === 1}
+                    disabled={
+                      participants.length === 1 ||
+                      participant.invitationStatus === "ACCEPTED"
+                    }
                     onClick={() =>
                       setParticipants((current) =>
                         current.filter(({ key }) => key !== participant.key),
@@ -1305,7 +1516,18 @@ export function MatchWorkspace({
                     .slice(0, cardParticipantLimit)
                     .map((participant) => (
                       <li key={participant.id}>
-                        <span>{participant.displayName}</span>
+                        <span>
+                          {participant.displayName}
+                          {participant.invitationStatus ? (
+                            <small className="match-participant-invitation">
+                              {
+                                invitationStatusLabels[
+                                  participant.invitationStatus
+                                ]
+                              }
+                            </small>
+                          ) : null}
+                        </span>
                         <strong
                           className={outcomeClassName(participant.outcome)}
                         >
@@ -1334,20 +1556,22 @@ export function MatchWorkspace({
                   <button
                     className="secondary-action"
                     type="button"
-                    onClick={() => setDetailMatch(match)}
+                    onClick={() => openDetail(match)}
                   >
                     Ver detalle
                   </button>
-                  <button
-                    className="secondary-action"
-                    type="button"
-                    onClick={() => beginEdit(match)}
-                  >
-                    {match.status === "PLANNED"
-                      ? "Editar planificación"
-                      : "Editar"}
-                  </button>
-                  {match.status === "PLANNED" ? (
+                  {match.canEdit ? (
+                    <button
+                      className="secondary-action"
+                      type="button"
+                      onClick={() => beginEdit(match)}
+                    >
+                      {match.status === "PLANNED"
+                        ? "Editar planificación"
+                        : "Editar"}
+                    </button>
+                  ) : null}
+                  {match.canEdit && match.status === "PLANNED" ? (
                     <button
                       className="primary-action"
                       type="button"
@@ -1356,7 +1580,7 @@ export function MatchWorkspace({
                       Registrar resultado
                     </button>
                   ) : null}
-                  {match.status !== "CANCELLED" ? (
+                  {match.canEdit && match.status !== "CANCELLED" ? (
                     <button
                       className="danger-action"
                       type="button"
@@ -1476,7 +1700,14 @@ export function MatchWorkspace({
               <ul className="match-participant-summary">
                 {detailMatch.participants.map((participant) => (
                   <li key={participant.id}>
-                    <span>{participant.displayName}</span>
+                    <span>
+                      {participant.displayName}
+                      {participant.invitationStatus ? (
+                        <small className="match-participant-invitation">
+                          {invitationStatusLabels[participant.invitationStatus]}
+                        </small>
+                      ) : null}
+                    </span>
                     <strong className={outcomeClassName(participant.outcome)}>
                       {outcomeLabel(participant.outcome)}
                       {participant.score === null
@@ -1493,8 +1724,52 @@ export function MatchWorkspace({
               <p>{detailMatch.notes ?? "Sin notas registradas."}</p>
             </section>
 
+            {detailMatch.status === "COMPLETED" ? (
+              <section className="match-detail-personal-rating">
+                <div>
+                  <h3>Tu calificación personal</h3>
+                  <p>
+                    Esta nota es tuya y no modifica la partida ni la
+                    calificación de los demás participantes.
+                  </p>
+                </div>
+                <GameRatingInput
+                  inputId={`match-detail-rating-${detailMatch.id}`}
+                  value={detailRating}
+                  disabled={detailRatingPending}
+                  hasExistingRating={detailMatch.viewerRating !== null}
+                  onChange={setDetailRating}
+                  onRemove={() => setDetailRating("")}
+                />
+                <button
+                  className="primary-action"
+                  type="button"
+                  disabled={detailRatingPending}
+                  onClick={() => void saveDetailRating()}
+                >
+                  {detailRatingPending ? "Guardando…" : "Guardar calificación"}
+                </button>
+                {detailRatingMessage ? (
+                  <p
+                    className={
+                      detailRatingMessage.kind === "success"
+                        ? "success-message"
+                        : "error-message"
+                    }
+                    role={
+                      detailRatingMessage.kind === "success"
+                        ? "status"
+                        : "alert"
+                    }
+                  >
+                    {detailRatingMessage.text}
+                  </p>
+                ) : null}
+              </section>
+            ) : null}
+
             <div className="match-detail-actions">
-              {detailMatch.status === "PLANNED" ? (
+              {detailMatch.canEdit && detailMatch.status === "PLANNED" ? (
                 <>
                   <button
                     className="secondary-action"

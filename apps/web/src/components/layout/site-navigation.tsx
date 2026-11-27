@@ -21,7 +21,9 @@ import {
   saveFavoritesAttention,
 } from "../../lib/favorites-attention";
 import { getOwnProfile } from "../../lib/api/profile";
+import { getNotificationAttention } from "../../lib/api/notifications";
 import { getSocialAttention } from "../../lib/api/social";
+import { NOTIFICATIONS_CHANGED_EVENT } from "../../lib/notifications-attention";
 import {
   clearWishlistAttention,
   hasWishlistAttention,
@@ -137,6 +139,7 @@ export function SiteNavigation() {
   const [favoritesAttention, setFavoritesAttention] = useState(false);
   const [wishlistAttention, setWishlistAttention] = useState(false);
   const [socialAttention, setSocialAttention] = useState(false);
+  const [notificationsAttention, setNotificationsAttention] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -176,6 +179,7 @@ export function SiteNavigation() {
           setFavoritesAttention(false);
           setWishlistAttention(false);
           setSocialAttention(false);
+          setNotificationsAttention(false);
           setSessionState("anonymous");
           setMenuOpen(false);
         });
@@ -259,6 +263,40 @@ export function SiteNavigation() {
     if (sessionState !== "authenticated" || !user) return;
     let active = true;
 
+    async function refreshNotificationAttention() {
+      try {
+        const response = await getNotificationAttention();
+        if (active) setNotificationsAttention(response.unreadCount > 0);
+      } catch {
+        // Notifications do not prevent the rest of the menu from working.
+      }
+    }
+
+    void refreshNotificationAttention();
+    const interval = window.setInterval(
+      () => void refreshNotificationAttention(),
+      30_000,
+    );
+    window.addEventListener("focus", refreshNotificationAttention);
+    window.addEventListener(
+      NOTIFICATIONS_CHANGED_EVENT,
+      refreshNotificationAttention,
+    );
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshNotificationAttention);
+      window.removeEventListener(
+        NOTIFICATIONS_CHANGED_EVENT,
+        refreshNotificationAttention,
+      );
+    };
+  }, [sessionState, user]);
+
+  useEffect(() => {
+    if (sessionState !== "authenticated" || !user) return;
+    let active = true;
+
     async function refreshSocialAttention() {
       if (pathname.startsWith("/centro-social")) {
         setSocialAttention(false);
@@ -336,6 +374,7 @@ export function SiteNavigation() {
       setFavoritesAttention(false);
       setWishlistAttention(false);
       setSocialAttention(false);
+      setNotificationsAttention(false);
       setSessionState("anonymous");
       setMenuOpen(false);
       router.replace("/");
@@ -346,6 +385,7 @@ export function SiteNavigation() {
         setFavoritesAttention(false);
         setWishlistAttention(false);
         setSocialAttention(false);
+        setNotificationsAttention(false);
         setSessionState("anonymous");
         setMenuOpen(false);
         router.replace("/");
@@ -388,7 +428,10 @@ export function SiteNavigation() {
           >
             <UserAvatar user={user} />
           </button>
-          {(favoritesAttention || wishlistAttention || socialAttention) &&
+          {(favoritesAttention ||
+            wishlistAttention ||
+            socialAttention ||
+            notificationsAttention) &&
           !menuOpen ? (
             <span
               className="favorites-attention-dot favorites-attention-dot-avatar"
@@ -396,7 +439,10 @@ export function SiteNavigation() {
             />
           ) : null}
           <span className="sr-only" role="status" aria-live="polite">
-            {favoritesAttention || wishlistAttention || socialAttention
+            {favoritesAttention ||
+            wishlistAttention ||
+            socialAttention ||
+            notificationsAttention
               ? "Tienes novedades por revisar en tu menú de usuario."
               : ""}
           </span>
@@ -448,16 +494,20 @@ export function SiteNavigation() {
                   <span>Estadísticas</span>
                   <small>Próximamente</small>
                 </button>
-                <button
-                  className="nav-user-menu-upcoming"
-                  type="button"
-                  aria-label="Notificaciones, próximamente"
-                  disabled
+                <Link
+                  className="nav-notifications-option"
+                  href="/notificaciones"
+                  onNavigate={() => setMenuOpen(false)}
                 >
                   <NotificationsIcon />
-                  <span>Notificaciones</span>
-                  <small>Próximamente</small>
-                </button>
+                  Notificaciones
+                  {notificationsAttention ? (
+                    <span
+                      className="favorites-attention-dot notifications-attention-dot-menu"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </Link>
                 <Link
                   className="nav-favorites-option"
                   href="/favoritos"

@@ -267,20 +267,28 @@ export function SocialCenterWorkspace() {
               <article className="social-user-card" key={friend.relationshipId}>
                 <UserIdentity user={friend.user} />
                 <p>Amigos desde {dateLabel(friend.friendsSince)}</p>
-                <button
-                  className="text-filter-action social-danger-action"
-                  type="button"
-                  disabled={pendingId === friend.relationshipId}
-                  onClick={() =>
-                    void runAction(
-                      friend.relationshipId,
-                      () => removeFriend(friend.relationshipId),
-                      `Eliminaste a @${friend.user.username} de tus amigos.`,
-                    )
-                  }
-                >
-                  Eliminar amistad
-                </button>
+                <div className="social-card-actions">
+                  <Link
+                    className="secondary-action link-action"
+                    href={`/usuarios/${encodeURIComponent(friend.user.username)}`}
+                  >
+                    Ver perfil
+                  </Link>
+                  <button
+                    className="text-filter-action social-danger-action"
+                    type="button"
+                    disabled={pendingId === friend.relationshipId}
+                    onClick={() =>
+                      void runAction(
+                        friend.relationshipId,
+                        () => removeFriend(friend.relationshipId),
+                        `Eliminaste a @${friend.user.username} de tus amigos.`,
+                      )
+                    }
+                  >
+                    Eliminar amistad
+                  </button>
+                </div>
               </article>
             ))}
           </div>
@@ -425,6 +433,23 @@ export function SocialCenterWorkspace() {
               {searchResults.map((result) => (
                 <article className="social-user-card" key={result.id}>
                   <UserIdentity user={result} />
+                  {result.canViewProfile ? (
+                    <Link
+                      className="secondary-action link-action"
+                      href={`/usuarios/${encodeURIComponent(result.username)}`}
+                    >
+                      Ver perfil
+                    </Link>
+                  ) : (
+                    <button
+                      className="secondary-action"
+                      type="button"
+                      disabled
+                      title="Solo sus amigos pueden consultar este perfil"
+                    >
+                      Perfil privado
+                    </button>
+                  )}
                   {result.relation === "NONE" ? (
                     <button
                       className="primary-action"

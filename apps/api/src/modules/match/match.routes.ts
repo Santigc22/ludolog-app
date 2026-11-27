@@ -5,9 +5,12 @@ import { requirePermission } from "../../middleware/authorization.js";
 import { requireWebOrigin } from "../../middleware/require-web-origin.js";
 import {
   createMatch,
+  acceptMatchInvitation,
+  declineMatchInvitation,
   getMatch,
   listAvailableMatchCopies,
   listMatches,
+  rateMatch,
   updateMatch,
 } from "./match.controller.js";
 
@@ -57,4 +60,48 @@ matchRouter.patch(
   requirePermission("match.update"),
   requireCsrf,
   updateMatch,
+);
+
+matchRouter.options(
+  "/matches/:matchId/rating",
+  requireWebOrigin,
+  (_request, response) => {
+    response.setHeader("Access-Control-Allow-Methods", "PUT");
+    response.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, X-CSRF-Token",
+    );
+    response.sendStatus(204);
+  },
+);
+matchRouter.put(
+  "/matches/:matchId/rating",
+  requireWebOrigin,
+  requireAuth,
+  requireCsrf,
+  rateMatch,
+);
+
+matchRouter.post(
+  "/match-invitations/:invitationId/accept",
+  requireWebOrigin,
+  requireAuth,
+  requireCsrf,
+  acceptMatchInvitation,
+);
+matchRouter.post(
+  "/match-invitations/:invitationId/decline",
+  requireWebOrigin,
+  requireAuth,
+  requireCsrf,
+  declineMatchInvitation,
+);
+matchRouter.options(
+  "/match-invitations/:invitationId/:action",
+  requireWebOrigin,
+  (_request, response) => {
+    response.setHeader("Access-Control-Allow-Methods", "POST");
+    response.setHeader("Access-Control-Allow-Headers", "X-CSRF-Token");
+    response.sendStatus(204);
+  },
 );

@@ -3,8 +3,12 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 
 import {
+  AllNotificationsReadResponseSchema,
   FriendRequestsSeenResponseSchema,
   FriendshipMutationResponseSchema,
+  NotificationAttentionResponseSchema,
+  NotificationListResponseSchema,
+  NotificationReadResponseSchema,
   RegisterResponseSchema,
   SocialAttentionResponseSchema,
   SocialOverviewResponseSchema,
@@ -141,6 +145,23 @@ test("searches users and completes a friend request flow", async () => {
   );
   expect(sent.relation).toBe("OUTGOING_PENDING");
 
+  const notificationListResponse = await fetch(
+    `${baseUrl}/api/v1/notifications?page=1&pageSize=20&unreadOnly=false`,
+    { headers: readHeaders(bob) },
+  );
+  const notificationList = NotificationListResponseSchema.parse(
+    await notificationListResponse.json(),
+  );
+  expect(notificationList.unreadCount).toBe(1);
+  expect(notificationList.notifications[0]).toEqual(
+    expect.objectContaining({
+      type: "FRIEND_REQUEST_RECEIVED",
+      resourceId: sent.relationshipId,
+      actionPending: true,
+      readAt: null,
+    }),
+  );
+
   const attentionResponse = await fetch(`${baseUrl}/api/v1/social/attention`, {
     headers: readHeaders(bob),
   });
@@ -176,6 +197,51 @@ test("searches users and completes a friend request flow", async () => {
   expect(
     FriendshipMutationResponseSchema.parse(await acceptedResponse.json()),
   ).toEqual({ relationshipId: sent.relationshipId, relation: "FRIEND" });
+
+  const aliceNotificationsResponse = await fetch(
+    `${baseUrl}/api/v1/notifications?page=1&pageSize=20&unreadOnly=true`,
+    { headers: readHeaders(alice) },
+  );
+  const aliceNotifications = NotificationListResponseSchema.parse(
+    await aliceNotificationsResponse.json(),
+  );
+  expect(aliceNotifications.notifications[0]).toEqual(
+    expect.objectContaining({
+      type: "FRIEND_REQUEST_ACCEPTED",
+      actor: expect.objectContaining({ id: bob.id }),
+      readAt: null,
+    }),
+  );
+  const acceptedNotificationId = aliceNotifications.notifications[0]!.id;
+  const readResponse = await fetch(
+    `${baseUrl}/api/v1/notifications/${acceptedNotificationId}/read`,
+    { method: "POST", headers: writeHeaders(alice) },
+  );
+  expect(
+    NotificationReadResponseSchema.parse(await readResponse.json()),
+  ).toEqual({ notificationId: acceptedNotificationId, read: true });
+  await databasePool.query(
+    `INSERT INTO notifications (
+       recipient_user_id, actor_user_id, type_code, resource_type, resource_id
+     ) VALUES ($1, $2, 'FRIEND_REQUEST_ACCEPTED', 'FRIENDSHIP', $3)`,
+    [alice.id, bob.id, sent.relationshipId],
+  );
+  const readAllResponse = await fetch(
+    `${baseUrl}/api/v1/notifications/read-all`,
+    { method: "POST", headers: writeHeaders(alice) },
+  );
+  expect(
+    AllNotificationsReadResponseSchema.parse(await readAllResponse.json()),
+  ).toEqual({ markedCount: 1 });
+  const notificationAttentionResponse = await fetch(
+    `${baseUrl}/api/v1/notifications/attention`,
+    { headers: readHeaders(alice) },
+  );
+  expect(
+    NotificationAttentionResponseSchema.parse(
+      await notificationAttentionResponse.json(),
+    ),
+  ).toEqual({ unreadCount: 0 });
 
   for (const user of [alice, bob]) {
     const response = await fetch(`${baseUrl}/api/v1/social`, {

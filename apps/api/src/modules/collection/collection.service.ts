@@ -5,6 +5,8 @@ import type {
   CreateCollectionResponse,
   NormalizedCreateCollectionRequest,
   NormalizedUpdateCollectionRequest,
+  PublicCollectionGameListResponse,
+  PublicCollectionGameQuery,
 } from "@ludoteca/contracts";
 
 import { ApplicationError } from "../../errors/application-error.js";
@@ -13,10 +15,26 @@ import {
   archiveCollectionForOwner,
   createPersonalCollection,
   findCollectionDetail,
+  findPublicCollectionGames,
   findCollectionsForMember,
   updateCollectionForMember,
   type CollectionMutationResult,
 } from "./collection.repository.js";
+
+export async function getPublicCollectionGames(
+  collectionId: string,
+  query: PublicCollectionGameQuery,
+): Promise<PublicCollectionGameListResponse> {
+  const result = await findPublicCollectionGames(collectionId, query);
+  if (result === null) {
+    throw new ApplicationError({
+      code: "COLLECTION_NOT_FOUND",
+      message: "The public collection does not exist.",
+      statusCode: 404,
+    });
+  }
+  return result;
+}
 
 export async function createCollectionForUser(
   userId: string,

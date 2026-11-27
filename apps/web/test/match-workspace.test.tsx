@@ -15,9 +15,11 @@ const listMatches = vi.fn();
 const listAvailableMatchCopies = vi.fn();
 const createMatch = vi.fn();
 const updateMatch = vi.fn();
+const rateMatch = vi.fn();
 const listGames = vi.fn();
 const getGame = vi.fn();
 const getCopy = vi.fn();
+const getSocialOverview = vi.fn();
 
 vi.mock("../src/lib/api/auth", () => ({
   getCurrentSession: (...arguments_: unknown[]) =>
@@ -29,6 +31,7 @@ vi.mock("../src/lib/api/matches", () => ({
     listAvailableMatchCopies(...arguments_),
   createMatch: (...arguments_: unknown[]) => createMatch(...arguments_),
   updateMatch: (...arguments_: unknown[]) => updateMatch(...arguments_),
+  rateMatch: (...arguments_: unknown[]) => rateMatch(...arguments_),
 }));
 vi.mock("../src/lib/api/games", () => ({
   listGames: (...arguments_: unknown[]) => listGames(...arguments_),
@@ -37,10 +40,15 @@ vi.mock("../src/lib/api/games", () => ({
 vi.mock("../src/lib/api/copies", () => ({
   getCopy: (...arguments_: unknown[]) => getCopy(...arguments_),
 }));
+vi.mock("../src/lib/api/social", () => ({
+  getSocialOverview: (...arguments_: unknown[]) =>
+    getSocialOverview(...arguments_),
+}));
 
 const userId = "f393aa06-8b03-44c8-b75a-8e15f59aa7b6";
 const gameId = "4e145b05-1f8c-4b3f-a535-3c474bb55e95";
 const copyId = "4099076c-4899-465e-88b9-0471353dc663";
+const friendId = "390bd976-cd4f-43a0-a76d-cb0c7b3f146a";
 const game = {
   id: gameId,
   name: "Sky Team",
@@ -89,6 +97,7 @@ const recordedMatch = {
   durationMinutes: 25,
   location: "Casa",
   notes: null,
+  viewerRating: null,
   participants: [
     {
       id: "9ea0858b-2e77-4ad6-a1b9-b17e769cc386",
@@ -136,6 +145,74 @@ beforeEach(() => {
   listAvailableMatchCopies.mockResolvedValue({ copies: [] });
   createMatch.mockResolvedValue({ match: recordedMatch });
   updateMatch.mockResolvedValue({ match: recordedMatch });
+  rateMatch.mockResolvedValue({ gameId, rating: 8.7 });
+  getSocialOverview.mockResolvedValue({
+    friends: [
+      {
+        relationshipId: "da66e487-69f4-4aeb-a35e-5ee9ad175355",
+        user: {
+          id: friendId,
+          username: "pepita",
+          displayName: "Pepita",
+          avatarMediaId: null,
+        },
+        friendsSince: "2026-11-20T12:00:00.000Z",
+      },
+    ],
+    incomingRequests: [],
+    outgoingRequests: [],
+    unseenIncomingRequestCount: 0,
+  });
+});
+
+test("rates a game from an accepted read-only match", async () => {
+  listMatches.mockResolvedValue({
+    matches: [{ ...recordedMatch, canEdit: false }],
+    pagination: { page: 1, pageSize: 12, totalItems: 1, totalPages: 1 },
+  });
+  render(<MatchWorkspace />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Ver detalle" }));
+  fireEvent.change(screen.getByLabelText("Tu rating del juego (opcional)"), {
+    target: { value: "8.7" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar calificación" }));
+
+  await waitFor(() =>
+    expect(rateMatch).toHaveBeenCalledWith(recordedMatch.id, { rating: 8.7 }),
+  );
+  expect(screen.getByText("Guardamos tu calificación personal.")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Editar" }),
+  ).not.toBeInTheDocument();
+});
+
+test("invites an accepted friend from a participant seat", async () => {
+  render(<MatchWorkspace initialGameId={gameId} />);
+
+  await screen.findByText("Sky Team admite 2 participantes.");
+  fireEvent.click(screen.getByRole("button", { name: "Añadir invitado" }));
+  fireEvent.change(screen.getByLabelText("Vincular amigo (opcional)"), {
+    target: { value: friendId },
+  });
+  fireEvent.submit(
+    screen.getByRole("button", { name: "Registrar partida" }).closest("form")!,
+  );
+
+  await waitFor(() =>
+    expect(createMatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        participants: [
+          expect.objectContaining({ userId }),
+          expect.objectContaining({
+            userId: null,
+            invitedUserId: friendId,
+            guestName: null,
+          }),
+        ],
+      }),
+    ),
+  );
 });
 
 test("navigates directly to a numbered matches page", async () => {

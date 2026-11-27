@@ -16,7 +16,8 @@ export default async function GamePage({
     returnTo === "/catalogo" ||
     returnTo === "/favoritos" ||
     returnTo === "/lista-de-deseos" ||
-    returnTo?.startsWith("/catalogo?")
+    returnTo?.startsWith("/catalogo?") ||
+    returnTo?.startsWith("/ludotecas/")
       ? returnTo
       : "/catalogo";
   return (

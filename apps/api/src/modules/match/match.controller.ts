@@ -2,13 +2,18 @@ import {
   CreateMatchRequestSchema,
   MatchAvailableCopiesQuerySchema,
   MatchIdParamsSchema,
+  MatchInvitationIdParamsSchema,
   MatchListQuerySchema,
+  RateMatchRequestSchema,
   UpdateMatchRequestSchema,
   type ErrorResponse,
   type MatchIdParams,
+  type MatchInvitationIdParams,
+  type MatchInvitationMutationResponse,
   type MatchAvailableCopiesResponse,
   type MatchListResponse,
   type MatchResponse,
+  type RateMatchResponse,
 } from "@ludoteca/contracts";
 import type { RequestHandler } from "express";
 
@@ -18,6 +23,8 @@ import {
   getMatchForUser,
   listAvailableMatchCopiesForUser,
   listMatchesForUser,
+  respondToMatchInvitationForUser,
+  rateMatchForUser,
   updateMatchForUser,
 } from "./match.service.js";
 
@@ -131,4 +138,61 @@ export const updateMatch: RequestHandler<
   );
   response.setHeader("Cache-Control", "no-store");
   response.status(200).json(result);
+};
+
+function invitationResponseController(
+  decision: "ACCEPTED" | "DECLINED",
+): RequestHandler<
+  MatchInvitationIdParams,
+  MatchInvitationMutationResponse | ErrorResponse
+> {
+  return async (request, response) => {
+    const params = MatchInvitationIdParamsSchema.safeParse(request.params);
+    if (!params.success) {
+      throw new ApplicationError({
+        code: "VALIDATION_ERROR",
+        message: "The route parameters are invalid.",
+        statusCode: 400,
+      });
+    }
+    const result = await respondToMatchInvitationForUser(
+      params.data.invitationId,
+      userId(request),
+      decision,
+    );
+    response.setHeader("Cache-Control", "no-store");
+    response.status(200).json(result);
+  };
+}
+
+export const acceptMatchInvitation = invitationResponseController("ACCEPTED");
+export const declineMatchInvitation = invitationResponseController("DECLINED");
+
+export const rateMatch: RequestHandler<
+  MatchIdParams,
+  RateMatchResponse | ErrorResponse
+> = async (request, response) => {
+  const params = MatchIdParamsSchema.safeParse(request.params);
+  const body = RateMatchRequestSchema.safeParse(request.body);
+  if (!params.success || !body.success) {
+    throw new ApplicationError({
+      code: "VALIDATION_ERROR",
+      message: "The request is invalid.",
+      statusCode: 400,
+      details: {
+        params: params.success ? undefined : params.error.flatten().fieldErrors,
+        fields: body.success ? undefined : body.error.flatten().fieldErrors,
+      },
+    });
+  }
+  response.setHeader("Cache-Control", "no-store");
+  response
+    .status(200)
+    .json(
+      await rateMatchForUser(
+        params.data.matchId,
+        userId(request),
+        body.data.rating,
+      ),
+    );
 };

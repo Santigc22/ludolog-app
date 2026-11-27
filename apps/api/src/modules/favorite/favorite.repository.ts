@@ -183,7 +183,14 @@ export async function findMostPlayedFavorites(
     `SELECT ${gameColumns}, COUNT(matches.id)::integer AS play_count
      FROM matches
      INNER JOIN games ON games.id = matches.game_id
-     WHERE matches.created_by_user_id = $1
+     WHERE (
+       matches.created_by_user_id = $1 OR EXISTS (
+         SELECT 1 FROM match_participant_invitations
+         WHERE match_participant_invitations.match_id = matches.id
+           AND match_participant_invitations.invited_user_id = $1
+           AND match_participant_invitations.status_code = 'ACCEPTED'
+       )
+     )
        AND matches.status_code = 'COMPLETED'
        AND ${visibleGameCondition}
        AND (
@@ -219,7 +226,14 @@ export async function findTopRatedFavorites(
     `SELECT ${gameColumns}, (
        SELECT COUNT(*)::integer
        FROM matches AS rating_matches
-       WHERE rating_matches.created_by_user_id = $1
+       WHERE (
+         rating_matches.created_by_user_id = $1 OR EXISTS (
+           SELECT 1 FROM match_participant_invitations
+           WHERE match_participant_invitations.match_id = rating_matches.id
+             AND match_participant_invitations.invited_user_id = $1
+             AND match_participant_invitations.status_code = 'ACCEPTED'
+         )
+       )
          AND rating_matches.game_id = games.id
          AND rating_matches.status_code = 'COMPLETED'
      ) AS play_count

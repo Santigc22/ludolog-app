@@ -3,6 +3,8 @@ import type {
   CollectionDetail,
   CollectionListQuery,
   CollectionListResponse,
+  PublicCollectionGameListResponse,
+  PublicCollectionGameQuery,
   NormalizedCreateCollectionRequest,
   NormalizedUpdateCollectionRequest,
 } from "@ludoteca/contracts";
@@ -187,12 +189,23 @@ export async function findCollectionDetail(
             collections.created_by_user_id, collections.created_at,
             collections.updated_at, collections.archived_at,
             collection_members.role_code,
-            (
-              SELECT COUNT(*)::integer
-              FROM copies
-              WHERE copies.current_collection_id = collections.id
-                AND copies.lifecycle_code = 'ACTIVE'
-            ) AS game_count
+            CASE
+              WHEN collection_members.role_code IS NULL THEN (
+                SELECT COUNT(*)::integer
+                FROM copies
+                INNER JOIN games ON games.id = copies.game_id
+                WHERE copies.current_collection_id = collections.id
+                  AND copies.lifecycle_code = 'ACTIVE'
+                  AND games.visibility_code = 'PUBLIC'
+                  AND games.moderation_status_code = 'APPROVED'
+              )
+              ELSE (
+                SELECT COUNT(*)::integer
+                FROM copies
+                WHERE copies.current_collection_id = collections.id
+                  AND copies.lifecycle_code = 'ACTIVE'
+              )
+            END AS game_count
      FROM collections
      LEFT JOIN collection_members
        ON collection_members.collection_id = collections.id
@@ -203,6 +216,107 @@ export async function findCollectionDetail(
   const row = result.rows[0];
 
   return row === undefined ? null : mapCollectionDetail(row);
+}
+
+function escapeLikePattern(value: string) {
+  return value
+    .replaceAll("\\", "\\\\")
+    .replaceAll("%", "\\%")
+    .replaceAll("_", "\\_");
+}
+
+export async function findPublicCollectionGames(
+  collectionId: string,
+  query: PublicCollectionGameQuery,
+): Promise<PublicCollectionGameListResponse | null> {
+  const access = await databasePool.query<{ found: boolean }>(
+    `SELECT true AS found FROM collections
+     WHERE id = $1 AND status_code = 'ACTIVE'
+       AND visibility_code = 'PUBLIC'`,
+    [collectionId],
+  );
+  if (!access.rows[0]) return null;
+
+  const values: unknown[] = [collectionId];
+  const searchCondition = query.q
+    ? `AND games.name ILIKE $${values.push(`%${escapeLikePattern(query.q)}%`)} ESCAPE '\\'`
+    : "";
+  const offset = (query.page - 1) * query.pageSize;
+  const limitParameter = `$${values.length + 1}`;
+  const offsetParameter = `$${values.length + 2}`;
+  const [items, count] = await Promise.all([
+    databasePool.query<{
+      game_id: string;
+      name: string;
+      cover_media_id: string | null;
+      min_players: number;
+      max_players: number;
+      mechanics: string[];
+      categories: string[];
+      copy_count: number;
+    }>(
+      `SELECT games.id AS game_id, games.name, games.cover_media_id,
+              games.min_players, games.max_players,
+              ARRAY(
+                SELECT mechanics.name
+                FROM game_mechanics
+                INNER JOIN mechanics
+                  ON mechanics.id = game_mechanics.mechanic_id
+                WHERE game_mechanics.game_id = games.id
+                ORDER BY lower(mechanics.name), mechanics.id
+              ) AS mechanics,
+              ARRAY(
+                SELECT categories.name
+                FROM game_categories
+                INNER JOIN categories
+                  ON categories.id = game_categories.category_id
+                WHERE game_categories.game_id = games.id
+                ORDER BY lower(categories.name), categories.id
+              ) AS categories,
+              COUNT(copies.id)::integer AS copy_count
+       FROM copies
+       INNER JOIN games ON games.id = copies.game_id
+       WHERE copies.current_collection_id = $1
+         AND copies.lifecycle_code = 'ACTIVE'
+         AND games.visibility_code = 'PUBLIC'
+         AND games.moderation_status_code = 'APPROVED'
+         ${searchCondition}
+       GROUP BY games.id
+       ORDER BY lower(games.name), games.id
+       LIMIT ${limitParameter} OFFSET ${offsetParameter}`,
+      [...values, query.pageSize, offset],
+    ),
+    databasePool.query<{ count: number }>(
+      `SELECT COUNT(DISTINCT games.id)::integer AS count
+       FROM copies
+       INNER JOIN games ON games.id = copies.game_id
+       WHERE copies.current_collection_id = $1
+         AND copies.lifecycle_code = 'ACTIVE'
+         AND games.visibility_code = 'PUBLIC'
+         AND games.moderation_status_code = 'APPROVED'
+         ${searchCondition}`,
+      values,
+    ),
+  ]);
+  const totalItems = count.rows[0]?.count ?? 0;
+  return {
+    games: items.rows.map((game) => ({
+      gameId: game.game_id,
+      name: game.name,
+      coverMediaId: game.cover_media_id,
+      minPlayers: game.min_players,
+      maxPlayers: game.max_players,
+      mechanics: game.mechanics,
+      categories: game.categories,
+      copyCount: game.copy_count,
+    })),
+    pagination: {
+      page: query.page,
+      pageSize: query.pageSize,
+      totalItems,
+      totalPages: Math.ceil(totalItems / query.pageSize),
+    },
+  };
 }
 
 async function findLockedMembership(

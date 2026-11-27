@@ -17,10 +17,12 @@ import {
   WISHLIST_ATTENTION_EVENT,
   wishlistAttentionStorageKey,
 } from "../src/lib/wishlist-attention";
+import { NOTIFICATIONS_CHANGED_EVENT } from "../src/lib/notifications-attention";
 
 const getCurrentSession = vi.fn();
 const getOwnProfile = vi.fn();
 const getSocialAttention = vi.fn();
+const getNotificationAttention = vi.fn();
 const logout = vi.fn();
 const replace = vi.fn();
 let pathname = "/catalogo";
@@ -68,6 +70,11 @@ vi.mock("../src/lib/api/social", () => ({
     getSocialAttention(...arguments_),
 }));
 
+vi.mock("../src/lib/api/notifications", () => ({
+  getNotificationAttention: (...arguments_: unknown[]) =>
+    getNotificationAttention(...arguments_),
+}));
+
 describe("SiteNavigation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -75,6 +82,7 @@ describe("SiteNavigation", () => {
     pathname = "/catalogo";
     getOwnProfile.mockResolvedValue({ profile: ownProfile });
     getSocialAttention.mockResolvedValue({ unseenIncomingRequestCount: 0 });
+    getNotificationAttention.mockResolvedValue({ unreadCount: 0 });
     logout.mockResolvedValue({ loggedOut: true });
   });
 
@@ -183,7 +191,6 @@ describe("SiteNavigation", () => {
     );
     for (const option of [
       "Estadísticas, próximamente",
-      "Notificaciones, próximamente",
       "Logros, próximamente",
     ]) {
       expect(screen.getByRole("button", { name: option })).toBeDisabled();
@@ -192,6 +199,9 @@ describe("SiteNavigation", () => {
       "href",
       "/favoritos",
     );
+    expect(
+      screen.getByRole("link", { name: "Notificaciones" }),
+    ).toHaveAttribute("href", "/notificaciones");
     expect(
       screen.getByRole("link", { name: "Lista de deseos" }),
     ).toHaveAttribute("href", "/lista-de-deseos");
@@ -293,6 +303,31 @@ describe("SiteNavigation", () => {
     rerender(<SiteNavigation />);
     await waitFor(() =>
       expect(document.querySelector(".social-attention-dot-menu")).toBeNull(),
+    );
+  });
+
+  test("shows unread notification attention and refreshes after changes", async () => {
+    getCurrentSession.mockResolvedValue({ user: sessionUser });
+    getNotificationAttention.mockResolvedValue({ unreadCount: 2 });
+    render(<SiteNavigation />);
+    const trigger = await screen.findByRole("button", { name: /Abrir men/u });
+
+    await waitFor(() =>
+      expect(
+        document.querySelector(".favorites-attention-dot-avatar"),
+      ).toBeVisible(),
+    );
+    fireEvent.click(trigger);
+    expect(
+      document.querySelector(".notifications-attention-dot-menu"),
+    ).toBeVisible();
+
+    getNotificationAttention.mockResolvedValue({ unreadCount: 0 });
+    act(() => window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT)));
+    await waitFor(() =>
+      expect(
+        document.querySelector(".notifications-attention-dot-menu"),
+      ).toBeNull(),
     );
   });
 

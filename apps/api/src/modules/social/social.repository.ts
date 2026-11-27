@@ -29,6 +29,7 @@ type SearchRow = Readonly<{
   relationship_id: string | null;
   requester_user_id: string | null;
   status_code: "PENDING" | "ACCEPTED" | null;
+  profile_visibility_code: "PRIVATE" | "PUBLIC";
 }>;
 
 function mapUser(row: {
@@ -168,7 +169,8 @@ export async function findSocialUsers(
               ELSE NULL
             END AS avatar_media_id,
             friendships.id AS relationship_id,
-            friendships.requester_user_id, friendships.status_code
+            friendships.requester_user_id, friendships.status_code,
+            profiles.visibility_code AS profile_visibility_code
      FROM users
      LEFT JOIN profiles ON profiles.user_id = users.id
      LEFT JOIN friendships ON (
@@ -203,6 +205,8 @@ export async function findSocialUsers(
       ...mapUser(row),
       relation,
       relationshipId: row.relationship_id,
+      canViewProfile:
+        row.profile_visibility_code === "PUBLIC" || relation === "FRIEND",
     };
   });
 }
@@ -229,11 +233,24 @@ export async function createFriendRequest(
   if (!target.rows[0]) return { kind: "user_not_found" };
 
   const inserted = await databasePool.query<{ id: string }>(
-    `INSERT INTO friendships (
-       requester_user_id, addressee_user_id, status_code
-     ) VALUES ($1, $2, 'PENDING')
-     ON CONFLICT DO NOTHING
-     RETURNING id`,
+    `WITH inserted_friendship AS (
+       INSERT INTO friendships (
+         requester_user_id, addressee_user_id, status_code
+       ) VALUES ($1, $2, 'PENDING')
+       ON CONFLICT DO NOTHING
+       RETURNING id
+     ), created_notification AS (
+       INSERT INTO notifications (
+         recipient_user_id, actor_user_id, type_code,
+         resource_type, resource_id, dedupe_key
+       )
+       SELECT $2, $1, 'FRIEND_REQUEST_RECEIVED',
+              'FRIENDSHIP', inserted_friendship.id,
+              'friend-request:' || inserted_friendship.id::text
+       FROM inserted_friendship
+       ON CONFLICT DO NOTHING
+     )
+     SELECT id FROM inserted_friendship`,
     [userId, targetUserId],
   );
   const insertedId = inserted.rows[0]?.id;
@@ -279,12 +296,33 @@ export async function acceptFriendRequest(
   relationshipId: string,
 ): Promise<FriendshipMutationResponse | null> {
   const result = await databasePool.query<{ id: string }>(
-    `UPDATE friendships
-     SET status_code = 'ACCEPTED', accepted_at = clock_timestamp(),
-         addressee_seen_at = COALESCE(addressee_seen_at, clock_timestamp()),
-         updated_at = clock_timestamp()
-     WHERE id = $1 AND addressee_user_id = $2 AND status_code = 'PENDING'
-     RETURNING id`,
+    `WITH accepted_friendship AS (
+       UPDATE friendships
+       SET status_code = 'ACCEPTED', accepted_at = clock_timestamp(),
+           addressee_seen_at = COALESCE(addressee_seen_at, clock_timestamp()),
+           updated_at = clock_timestamp()
+       WHERE id = $1 AND addressee_user_id = $2 AND status_code = 'PENDING'
+       RETURNING id, requester_user_id
+     ), marked_request_notification AS (
+       UPDATE notifications
+       SET read_at = COALESCE(read_at, clock_timestamp())
+       FROM accepted_friendship
+       WHERE notifications.recipient_user_id = $2
+         AND notifications.type_code = 'FRIEND_REQUEST_RECEIVED'
+         AND notifications.resource_id = accepted_friendship.id
+     ), created_notification AS (
+       INSERT INTO notifications (
+         recipient_user_id, actor_user_id, type_code,
+         resource_type, resource_id, dedupe_key
+       )
+       SELECT accepted_friendship.requester_user_id, $2,
+              'FRIEND_REQUEST_ACCEPTED', 'FRIENDSHIP',
+              accepted_friendship.id,
+              'friend-accepted:' || accepted_friendship.id::text
+       FROM accepted_friendship
+       ON CONFLICT DO NOTHING
+     )
+     SELECT id FROM accepted_friendship`,
     [relationshipId, userId],
   );
   return result.rows[0] ? { relationshipId, relation: "FRIEND" } : null;
@@ -301,10 +339,28 @@ async function deleteRelationship(
     remove:
       "$2 IN (requester_user_id, addressee_user_id) AND status_code = 'ACCEPTED'",
   }[condition];
+  const notificationEffect = {
+    reject: `UPDATE notifications
+      SET read_at = COALESCE(read_at, clock_timestamp())
+      FROM removed_relationship
+      WHERE notifications.recipient_user_id = $2
+        AND notifications.type_code = 'FRIEND_REQUEST_RECEIVED'
+        AND notifications.resource_id = removed_relationship.id`,
+    cancel: `DELETE FROM notifications
+      USING removed_relationship
+      WHERE notifications.type_code = 'FRIEND_REQUEST_RECEIVED'
+        AND notifications.resource_id = removed_relationship.id`,
+    remove: `SELECT id FROM removed_relationship WHERE false`,
+  }[condition];
   const result = await databasePool.query<{ id: string }>(
-    `DELETE FROM friendships
-     WHERE id = $1 AND ${authorization}
-     RETURNING id`,
+    `WITH removed_relationship AS (
+       DELETE FROM friendships
+       WHERE id = $1 AND ${authorization}
+       RETURNING id
+     ), affected_notification AS (
+       ${notificationEffect}
+     )
+     SELECT id FROM removed_relationship`,
     [relationshipId, userId],
   );
   return result.rows[0] ? { relationshipId, relation: "NONE" } : null;

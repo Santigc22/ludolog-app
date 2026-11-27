@@ -46,6 +46,7 @@ export const SocialUserSearchQuerySchema = z
 export const SocialUserSearchResultSchema = SocialUserSummarySchema.extend({
   relation: FriendshipRelationSchema,
   relationshipId: z.uuid().nullable(),
+  canViewProfile: z.boolean(),
 });
 
 export const SocialUserSearchResponseSchema = z.object({

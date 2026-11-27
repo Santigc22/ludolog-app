@@ -13,9 +13,18 @@ import {
   updateCollection,
 } from "../../lib/api/collections";
 import { CopyInventoryWorkspace } from "../copies/copy-inventory-workspace";
+import { CollectionSharingPanel } from "./collection-sharing-panel";
+import { PublicCollectionGames } from "./public-collection-games";
 
 type ViewState = "loading" | "ready" | "not-found" | "error";
 type FieldErrors = Readonly<Record<string, string>>;
+
+const roleLabels = {
+  OWNER: "Propietario",
+  MANAGER: "Gestor",
+  MEMBER: "Miembro",
+  VIEWER: "Lector",
+} as const;
 
 function validationFields(error: unknown): FieldErrors {
   if (!(error instanceof ApiRequestError) || error.code !== "VALIDATION_ERROR")
@@ -186,7 +195,11 @@ export function CollectionDetailWorkspace({
             </div>
             <div>
               <dt>Tu rol</dt>
-              <dd>{collection.effectiveRole ?? "Visitante"}</dd>
+              <dd>
+                {collection.effectiveRole
+                  ? roleLabels[collection.effectiveRole]
+                  : "Visitante público"}
+              </dd>
             </div>
           </dl>
         </aside>
@@ -279,6 +292,9 @@ export function CollectionDetailWorkspace({
         </div>
       </div>
       {collection.effectiveRole !== null ? (
+        <CollectionSharingPanel collection={collection} />
+      ) : null}
+      {collection.effectiveRole !== null ? (
         <CopyInventoryWorkspace
           collection={collection}
           onGameCountChange={(difference) =>
@@ -292,7 +308,9 @@ export function CollectionDetailWorkspace({
             )
           }
         />
-      ) : null}
+      ) : (
+        <PublicCollectionGames collectionId={collection.id} />
+      )}
     </section>
   );
 }

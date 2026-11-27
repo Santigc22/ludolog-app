@@ -24,6 +24,7 @@ import {
   HealthResponseSchema,
   LoginRequestSchema,
   MoveCopyRequestSchema,
+  NotificationListQuerySchema,
   CreateMatchRequestSchema,
   MatchListQuerySchema,
   MatchAvailableCopiesQuerySchema,
@@ -59,6 +60,16 @@ test("validates social search and friend request inputs", () => {
       targetUserId: "f393aa06-8b03-44c8-b75a-8e15f59aa7b6",
     }).success,
   ).toBe(true);
+});
+
+test("normalizes notification list filters", () => {
+  expect(
+    NotificationListQuerySchema.parse({
+      page: "2",
+      pageSize: "20",
+      unreadOnly: "true",
+    }),
+  ).toEqual({ page: 2, pageSize: 20, unreadOnly: true });
 });
 
 test("validates favorite ranking filters and play counts", () => {

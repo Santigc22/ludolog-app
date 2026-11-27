@@ -255,6 +255,45 @@ export const friendships = pgTable(
   ],
 );
 
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    recipientUserId: uuid("recipient_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    actorUserId: uuid("actor_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    typeCode: varchar("type_code", { length: 60 }).notNull(),
+    resourceType: varchar("resource_type", { length: 40 }),
+    resourceId: uuid("resource_id"),
+    payload: jsonb("payload")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    dedupeKey: varchar("dedupe_key", { length: 180 }),
+    readAt: timestamp("read_at", {
+      withTimezone: true,
+      mode: "date",
+      precision: 3,
+    }),
+    createdAt: technicalTimestamp("created_at"),
+  },
+  (table) => [
+    uniqueIndex("notifications_recipient_dedupe_unique")
+      .on(table.recipientUserId, table.dedupeKey)
+      .where(sql`${table.dedupeKey} IS NOT NULL`),
+    index("notifications_recipient_created_idx").on(
+      table.recipientUserId,
+      table.createdAt,
+    ),
+    index("notifications_recipient_unread_idx")
+      .on(table.recipientUserId, table.createdAt)
+      .where(sql`${table.readAt} IS NULL`),
+  ],
+);
+
 export const userRoles = pgTable(
   "user_roles",
   {
@@ -375,6 +414,60 @@ export const collectionMembers = pgTable(
   (table) => [
     primaryKey({ columns: [table.collectionId, table.userId] }),
     index("collection_members_user_id_idx").on(table.userId),
+  ],
+);
+
+export const collectionMemberInvitations = pgTable(
+  "collection_member_invitations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    collectionId: uuid("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    invitedUserId: uuid("invited_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    invitedByUserId: uuid("invited_by_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    roleCode: varchar("role_code", { length: 30 })
+      .notNull()
+      .references(() => collectionRoles.code),
+    statusCode: varchar("status_code", { length: 30 })
+      .notNull()
+      .default("PENDING"),
+    respondedAt: timestamp("responded_at", {
+      withTimezone: true,
+      mode: "date",
+      precision: 3,
+    }),
+    createdAt: technicalTimestamp("created_at"),
+    updatedAt: technicalTimestamp("updated_at"),
+  },
+  (table) => [
+    uniqueIndex("collection_member_invitations_one_pending_unique")
+      .on(table.collectionId, table.invitedUserId)
+      .where(sql`${table.statusCode} = 'PENDING'`),
+    index("collection_member_invitations_invited_status_idx").on(
+      table.invitedUserId,
+      table.statusCode,
+    ),
+    check(
+      "collection_member_invitations_distinct_users",
+      sql`${table.invitedUserId} <> ${table.invitedByUserId}`,
+    ),
+    check(
+      "collection_member_invitations_role_allowed",
+      sql`${table.roleCode} IN ('MANAGER', 'VIEWER')`,
+    ),
+    check(
+      "collection_member_invitations_status_allowed",
+      sql`${table.statusCode} IN ('PENDING', 'ACCEPTED', 'DECLINED', 'CANCELLED')`,
+    ),
+    check(
+      "collection_member_invitations_response_consistent",
+      sql`(${table.statusCode} = 'PENDING') = (${table.respondedAt} IS NULL)`,
+    ),
   ],
 );
 
@@ -872,6 +965,58 @@ export const matchParticipants = pgTable(
     check(
       "match_participants_outcome_allowed",
       sql`${table.outcomeTypeCode} IN ('WIN', 'LOSS', 'DRAW', 'NO_RESULT')`,
+    ),
+  ],
+);
+
+export const matchParticipantInvitations = pgTable(
+  "match_participant_invitations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    matchId: uuid("match_id")
+      .notNull()
+      .references(() => matches.id, { onDelete: "cascade" }),
+    matchParticipantId: uuid("match_participant_id")
+      .notNull()
+      .unique()
+      .references(() => matchParticipants.id, { onDelete: "cascade" }),
+    invitedUserId: uuid("invited_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    invitedByUserId: uuid("invited_by_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    statusCode: varchar("status_code", { length: 30 })
+      .notNull()
+      .default("PENDING"),
+    respondedAt: timestamp("responded_at", {
+      withTimezone: true,
+      mode: "date",
+      precision: 3,
+    }),
+    createdAt: technicalTimestamp("created_at"),
+    updatedAt: technicalTimestamp("updated_at"),
+  },
+  (table) => [
+    unique("match_participant_invitations_match_user_unique").on(
+      table.matchId,
+      table.invitedUserId,
+    ),
+    index("match_participant_invitations_invited_status_idx").on(
+      table.invitedUserId,
+      table.statusCode,
+    ),
+    check(
+      "match_participant_invitations_distinct_users",
+      sql`${table.invitedUserId} <> ${table.invitedByUserId}`,
+    ),
+    check(
+      "match_participant_invitations_status_allowed",
+      sql`${table.statusCode} IN ('PENDING', 'ACCEPTED', 'DECLINED')`,
+    ),
+    check(
+      "match_participant_invitations_response_consistent",
+      sql`(${table.statusCode} = 'PENDING') = (${table.respondedAt} IS NULL)`,
     ),
   ],
 );

@@ -1,5 +1,6 @@
 import {
   OwnProfileResponseSchema,
+  PublicProfileResponseSchema,
   UpdateOwnProfileRequestSchema,
   type UpdateOwnProfileRequest,
 } from "@ludoteca/contracts";
@@ -11,6 +12,14 @@ export function getOwnProfile() {
   return apiFetch("profiles/me", OwnProfileResponseSchema, {
     cache: "no-store",
   });
+}
+
+export function getPublicProfile(username: string) {
+  return apiFetch(
+    `profiles/${encodeURIComponent(username)}`,
+    PublicProfileResponseSchema,
+    { cache: "no-store" },
+  );
 }
 
 export async function updateOwnProfile(input: UpdateOwnProfileRequest) {

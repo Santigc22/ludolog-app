@@ -3,7 +3,11 @@ import { Router } from "express";
 import { requireWebOrigin } from "../../middleware/require-web-origin.js";
 import { requireAuth, requireCsrf } from "../../middleware/authentication.js";
 import { requirePermission } from "../../middleware/authorization.js";
-import { getOwnProfile, patchOwnProfile } from "./profile.controller.js";
+import {
+  getOwnProfile,
+  getPublicProfile,
+  patchOwnProfile,
+} from "./profile.controller.js";
 
 export const profileRouter = Router();
 
@@ -20,6 +24,12 @@ profileRouter.options(
   },
 );
 profileRouter.get("/profiles/me", requireWebOrigin, requireAuth, getOwnProfile);
+profileRouter.get(
+  "/profiles/:username",
+  requireWebOrigin,
+  requireAuth,
+  getPublicProfile,
+);
 profileRouter.patch(
   "/profiles/me",
   requireWebOrigin,

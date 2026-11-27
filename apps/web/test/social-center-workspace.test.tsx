@@ -56,7 +56,14 @@ beforeEach(() => {
   getSocialOverview.mockResolvedValue(emptyOverview);
   markFriendRequestsSeen.mockResolvedValue({ markedSeen: true });
   searchSocialUsers.mockResolvedValue({
-    users: [{ ...pepita, relation: "NONE", relationshipId: null }],
+    users: [
+      {
+        ...pepita,
+        relation: "NONE",
+        relationshipId: null,
+        canViewProfile: true,
+      },
+    ],
   });
   sendFriendRequest.mockResolvedValue({
     relationshipId,
@@ -120,6 +127,9 @@ test("searches from two characters and sends a friend request", async () => {
   fireEvent.change(search, { target: { value: "pe" } });
 
   await waitFor(() => expect(searchSocialUsers).toHaveBeenCalledWith("pe"));
+  expect(
+    await screen.findByRole("link", { name: "Ver perfil" }),
+  ).toHaveAttribute("href", "/usuarios/pepita");
   fireEvent.click(
     await screen.findByRole("button", { name: "Enviar solicitud" }),
   );
@@ -136,6 +146,7 @@ test("falls back to the user's initial when an avatar cannot load", async () => 
         avatarMediaId: "147c67da-c424-454c-a8e9-8f32ef066cd9",
         relation: "NONE",
         relationshipId: null,
+        canViewProfile: true,
       },
     ],
   });
@@ -154,4 +165,29 @@ test("falls back to the user's initial when an avatar cannot load", async () => 
   expect(
     screen.getByText("P", { selector: ".social-user-avatar-placeholder" }),
   ).toBeVisible();
+});
+
+test("explains when a stranger's profile is private", async () => {
+  searchSocialUsers.mockResolvedValueOnce({
+    users: [
+      {
+        ...pepita,
+        relation: "NONE",
+        relationshipId: null,
+        canViewProfile: false,
+      },
+    ],
+  });
+  render(<SocialCenterWorkspace />);
+  await screen.findByRole("heading", { name: "Centro social" });
+  fireEvent.click(screen.getByRole("tab", { name: "Buscar usuarios" }));
+  fireEvent.change(
+    screen.getByLabelText("Buscar por usuario o nombre visible"),
+    { target: { value: "pe" } },
+  );
+
+  expect(
+    await screen.findByRole("button", { name: "Perfil privado" }),
+  ).toBeDisabled();
+  expect(screen.queryByRole("link", { name: "Ver perfil" })).toBeNull();
 });
