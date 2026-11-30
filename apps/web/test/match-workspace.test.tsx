@@ -16,6 +16,7 @@ const listAvailableMatchCopies = vi.fn();
 const createMatch = vi.fn();
 const updateMatch = vi.fn();
 const rateMatch = vi.fn();
+const updateMatchProfileVisibility = vi.fn();
 const listGames = vi.fn();
 const getGame = vi.fn();
 const getCopy = vi.fn();
@@ -32,6 +33,8 @@ vi.mock("../src/lib/api/matches", () => ({
   createMatch: (...arguments_: unknown[]) => createMatch(...arguments_),
   updateMatch: (...arguments_: unknown[]) => updateMatch(...arguments_),
   rateMatch: (...arguments_: unknown[]) => rateMatch(...arguments_),
+  updateMatchProfileVisibility: (...arguments_: unknown[]) =>
+    updateMatchProfileVisibility(...arguments_),
 }));
 vi.mock("../src/lib/api/games", () => ({
   listGames: (...arguments_: unknown[]) => listGames(...arguments_),
@@ -146,6 +149,11 @@ beforeEach(() => {
   createMatch.mockResolvedValue({ match: recordedMatch });
   updateMatch.mockResolvedValue({ match: recordedMatch });
   rateMatch.mockResolvedValue({ gameId, rating: 8.7 });
+  updateMatchProfileVisibility.mockImplementation(
+    (_matchId: string, input: { visibility: "PRIVATE" | "PUBLIC" }) => ({
+      match: { ...recordedMatch, visibility: input.visibility },
+    }),
+  );
   getSocialOverview.mockResolvedValue({
     friends: [
       {
@@ -185,6 +193,33 @@ test("rates a game from an accepted read-only match", async () => {
   expect(
     screen.queryByRole("button", { name: "Editar" }),
   ).not.toBeInTheDocument();
+});
+
+test("lets an invited participant decide independently to show the match", async () => {
+  const invitedMatch = { ...recordedMatch, canEdit: false };
+  listMatches.mockResolvedValue({
+    matches: [invitedMatch],
+    pagination: { page: 1, pageSize: 12, totalItems: 1, totalPages: 1 },
+  });
+  updateMatchProfileVisibility.mockResolvedValueOnce({
+    match: { ...invitedMatch, visibility: "PUBLIC" },
+  });
+  render(<MatchWorkspace />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Ver detalle" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mostrar en mi perfil" }));
+
+  await waitFor(() =>
+    expect(updateMatchProfileVisibility).toHaveBeenCalledWith(invitedMatch.id, {
+      visibility: "PUBLIC",
+    }),
+  );
+  expect(
+    await screen.findByText("Esta partida ahora aparece en tu perfil."),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Ocultar de mi perfil" }),
+  ).toBeVisible();
 });
 
 test("invites an accepted friend from a participant seat", async () => {
@@ -392,6 +427,11 @@ test("creates a planned match without outcomes or scores", async () => {
     target: { value: "PLANNED" },
   });
 
+  const visibility = within(form).getByRole("combobox", {
+    name: /Mostrar en mi perfil/,
+  });
+  expect(visibility).toBeDisabled();
+  expect(visibility).toHaveValue("PRIVATE");
   expect(outcomes[0]).toBeDisabled();
   expect(outcomes[0]).toHaveValue("NO_RESULT");
   expect(scores[0]).toBeDisabled();
@@ -403,6 +443,7 @@ test("creates a planned match without outcomes or scores", async () => {
     expect(createMatch).toHaveBeenCalledWith(
       expect.objectContaining({
         status: "PLANNED",
+        visibility: "PRIVATE",
         startedAt: new Date("2027-01-10T10:00").toISOString(),
         participants: [
           expect.objectContaining({ outcome: "NO_RESULT", score: null }),
@@ -787,6 +828,13 @@ test("turns a planned match into a completed result", async () => {
   const form = heading.closest("form")!;
   expect(within(form).getByLabelText(/^Estado/)).toHaveValue("COMPLETED");
   expect(within(form).getByLabelText(/^Estado/)).toBeDisabled();
+  const visibility = within(form).getByRole("combobox", {
+    name: /Mostrar en mi perfil/,
+  });
+  expect(visibility).toBeEnabled();
+  fireEvent.change(visibility, {
+    target: { value: "PUBLIC" },
+  });
   const outcomes = within(form).getAllByLabelText("Resultado");
   const scores = within(form).getAllByLabelText("Puntuación");
   fireEvent.change(outcomes[0]!, { target: { value: "WIN" } });
@@ -802,6 +850,7 @@ test("turns a planned match into a completed result", async () => {
       plannedMatch.id,
       expect.objectContaining({
         status: "COMPLETED",
+        visibility: "PUBLIC",
         participants: [
           expect.objectContaining({ outcome: "WIN", score: 20 }),
           expect.objectContaining({ outcome: "LOSS", score: 12 }),
@@ -811,6 +860,49 @@ test("turns a planned match into a completed result", async () => {
   );
   expect(
     await screen.findByText("El resultado quedó registrado."),
+  ).toBeVisible();
+});
+
+test("forces a public completed match back to private when its status changes", async () => {
+  const publicMatch = {
+    ...recordedMatch,
+    visibility: "PUBLIC" as const,
+  };
+  listMatches.mockResolvedValueOnce({
+    matches: [publicMatch],
+    pagination: { page: 1, pageSize: 12, totalItems: 1, totalPages: 1 },
+  });
+
+  render(<MatchWorkspace />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+  const heading = await screen.findByRole("heading", {
+    name: "Editar Sky Team",
+  });
+  const form = heading.closest("form")!;
+  const visibility = within(form).getByRole("combobox", {
+    name: /Mostrar en mi perfil/,
+  });
+  expect(visibility).toHaveValue("PUBLIC");
+
+  fireEvent.change(within(form).getByLabelText(/^Estado/), {
+    target: { value: "INCOMPLETE" },
+  });
+  expect(visibility).toBeDisabled();
+  expect(visibility).toHaveValue("PRIVATE");
+  fireEvent.submit(form);
+
+  await waitFor(() =>
+    expect(updateMatch).toHaveBeenCalledWith(
+      publicMatch.id,
+      expect.objectContaining({
+        status: "INCOMPLETE",
+        visibility: "PRIVATE",
+      }),
+    ),
+  );
+  expect(
+    await screen.findByText("La partida quedó actualizada y pasó a privada."),
   ).toBeVisible();
 });
 

@@ -11,6 +11,7 @@ import type {
 } from "@ludoteca/contracts";
 
 import { ApplicationError } from "../../errors/application-error.js";
+import { refreshAchievementsAfterCollectionChange } from "../achievement/achievement.service.js";
 import {
   createCopyInCollection,
   exitCopyFromCollection,
@@ -28,6 +29,7 @@ export async function createCopyForUser(
   const result = await createCopyInCollection(collectionId, userId, input);
 
   if (result.kind === "success") {
+    await refreshAchievementsAfterCollectionChange(collectionId);
     return {
       copy: result.copy,
       acquisition: result.acquisition,
@@ -215,6 +217,7 @@ export async function moveCopyForUser(
   if (copy === null) {
     throw new Error("Moved copy disappeared before response mapping");
   }
+  await refreshAchievementsAfterCollectionChange(input.destinationCollectionId);
   return { copy };
 }
 

@@ -198,6 +198,31 @@ test("searches users and completes a friend request flow", async () => {
     FriendshipMutationResponseSchema.parse(await acceptedResponse.json()),
   ).toEqual({ relationshipId: sent.relationshipId, relation: "FRIEND" });
 
+  const socialAchievements = await databasePool.query<{
+    user_id: string;
+    achievement_count: number;
+  }>(
+    `SELECT user_id, COUNT(*)::integer AS achievement_count
+     FROM user_achievements
+     WHERE user_id = ANY($1::uuid[])
+       AND achievement_code = 'SOCIAL_SHARED_TABLE'
+     GROUP BY user_id`,
+    [[alice.id, bob.id]],
+  );
+  expect(
+    new Map(
+      socialAchievements.rows.map(({ user_id, achievement_count }) => [
+        user_id,
+        achievement_count,
+      ]),
+    ),
+  ).toEqual(
+    new Map([
+      [alice.id, 1],
+      [bob.id, 1],
+    ]),
+  );
+
   const aliceNotificationsResponse = await fetch(
     `${baseUrl}/api/v1/notifications?page=1&pageSize=20&unreadOnly=true`,
     { headers: readHeaders(alice) },

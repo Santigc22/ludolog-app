@@ -1,0 +1,1 @@
+ALTER TABLE "user_achievements" ADD COLUMN "seen_at" timestamp (3) with time zone;

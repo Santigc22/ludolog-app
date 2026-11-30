@@ -91,17 +91,16 @@ beforeAll(async () => {
     for (let index = 0; index < count; index += 1) {
       await databasePool.query(
         `INSERT INTO matches (
-           game_id, created_by_user_id, status_code, visibility_code,
-           started_at
-         ) VALUES ($1, $2, 'COMPLETED', 'PRIVATE', CURRENT_TIMESTAMP)`,
+           game_id, created_by_user_id, status_code, started_at
+         ) VALUES ($1, $2, 'COMPLETED', CURRENT_TIMESTAMP)`,
         [gameId, userId],
       );
     }
   }
   await databasePool.query(
     `INSERT INTO matches (
-       game_id, created_by_user_id, status_code, visibility_code, started_at
-     ) VALUES ($1, $2, 'INCOMPLETE', 'PRIVATE', CURRENT_TIMESTAMP)`,
+       game_id, created_by_user_id, status_code, started_at
+     ) VALUES ($1, $2, 'INCOMPLETE', CURRENT_TIMESTAMP)`,
     [gameIds[1], userId],
   );
   await databasePool.query(

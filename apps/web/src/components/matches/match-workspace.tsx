@@ -35,6 +35,7 @@ import {
   listMatches,
   rateMatch,
   updateMatch,
+  updateMatchProfileVisibility,
 } from "../../lib/api/matches";
 
 type LoadState = "loading" | "ready" | "anonymous" | "error";
@@ -66,8 +67,8 @@ const statusLabels: Record<MatchStatus, string> = {
 };
 
 const visibilityLabels = {
-  PRIVATE: "Privada",
-  PUBLIC: "Pública",
+  PRIVATE: "Oculta de tu perfil",
+  PUBLIC: "Visible en tu perfil",
 } as const;
 
 const invitationStatusLabels: Record<MatchInvitationStatus, string> = {
@@ -249,6 +250,7 @@ export function MatchWorkspace({
   const [status, setStatus] = useState<MatchStatus>(
     initialPlanningDateTime ? "PLANNED" : "COMPLETED",
   );
+  const [visibility, setVisibility] = useState<"PRIVATE" | "PUBLIC">("PRIVATE");
   const [rating, setRating] = useState("");
   const [ratingTouched, setRatingTouched] = useState(false);
   const [showForm, setShowForm] = useState(
@@ -278,6 +280,9 @@ export function MatchWorkspace({
   const [detailRating, setDetailRating] = useState("");
   const [detailRatingPending, setDetailRatingPending] = useState(false);
   const [detailRatingMessage, setDetailRatingMessage] =
+    useState<Message | null>(null);
+  const [detailVisibilityPending, setDetailVisibilityPending] = useState(false);
+  const [detailVisibilityMessage, setDetailVisibilityMessage] =
     useState<Message | null>(null);
   const [thirtyOneMinuteEasterEggRun, setThirtyOneMinuteEasterEggRun] =
     useState(0);
@@ -530,7 +535,41 @@ export function MatchWorkspace({
   function openDetail(match: Match) {
     setDetailRating(match.viewerRating?.toFixed(1) ?? "");
     setDetailRatingMessage(null);
+    setDetailVisibilityMessage(null);
     setDetailMatch(match);
+  }
+
+  async function toggleDetailProfileVisibility() {
+    if (!detailMatch || detailMatch.status !== "COMPLETED") return;
+    const nextVisibility =
+      detailMatch.visibility === "PUBLIC" ? "PRIVATE" : "PUBLIC";
+    setDetailVisibilityPending(true);
+    setDetailVisibilityMessage(null);
+    try {
+      const response = await updateMatchProfileVisibility(detailMatch.id, {
+        visibility: nextVisibility,
+      });
+      setDetailMatch(response.match);
+      setMatches((current) =>
+        current.map((match) =>
+          match.id === response.match.id ? response.match : match,
+        ),
+      );
+      setDetailVisibilityMessage({
+        kind: "success",
+        text:
+          nextVisibility === "PUBLIC"
+            ? "Esta partida ahora aparece en tu perfil."
+            : "Esta partida dejó de mostrarse en tu perfil.",
+      });
+    } catch {
+      setDetailVisibilityMessage({
+        kind: "error",
+        text: "No pudimos actualizar la visibilidad en tu perfil.",
+      });
+    } finally {
+      setDetailVisibilityPending(false);
+    }
   }
 
   async function saveDetailRating() {
@@ -624,6 +663,7 @@ export function MatchWorkspace({
     setEditing(null);
     setCompletingPlanned(false);
     setStatus("COMPLETED");
+    setVisibility("PRIVATE");
     setSelectedGameId(nextGameId);
     setGameChoice(
       nextGameId
@@ -711,6 +751,7 @@ export function MatchWorkspace({
     setSelectedEditionId(match.edition?.id ?? "");
     setSourceCopy(null);
     setStatus(registerResult ? "COMPLETED" : match.status);
+    setVisibility(match.status === "COMPLETED" ? match.visibility : "PRIVATE");
     setParticipants(
       match.participants.map((participant) => ({
         key: keySequence.current++,
@@ -752,7 +793,7 @@ export function MatchWorkspace({
     const common = {
       copyId: selectedCopyId || null,
       status,
-      visibility: String(form.get("visibility")) as "PRIVATE" | "PUBLIC",
+      visibility: status === "COMPLETED" ? visibility : "PRIVATE",
       startedAt: new Date(String(form.get("startedAt"))).toISOString(),
       durationMinutes: String(form.get("durationMinutes")).trim()
         ? Number(form.get("durationMinutes"))
@@ -774,11 +815,15 @@ export function MatchWorkspace({
     try {
       if (editing) {
         await updateMatch(editing.id, common);
+        const becamePrivate =
+          editing.visibility === "PUBLIC" && status !== "COMPLETED";
         setMessage({
           kind: "success",
           text: completingPlanned
             ? "El resultado quedó registrado."
-            : "La partida quedó actualizada.",
+            : becamePrivate
+              ? "La partida quedó actualizada y pasó a privada."
+              : "La partida quedó actualizada.",
         });
       } else {
         await createMatch({
@@ -826,6 +871,7 @@ export function MatchWorkspace({
     try {
       await updateMatch(match.id, {
         status: "CANCELLED",
+        visibility: "PRIVATE",
         participants: match.participants.map((participant) => ({
           participantId: participant.id,
           userId: participant.invitedUserId ? null : participant.userId,
@@ -838,7 +884,13 @@ export function MatchWorkspace({
           score: participant.score,
         })),
       });
-      setMessage({ kind: "success", text: "La partida quedó cancelada." });
+      setMessage({
+        kind: "success",
+        text:
+          match.visibility === "PUBLIC"
+            ? "La partida quedó cancelada y pasó a privada."
+            : "La partida quedó cancelada.",
+      });
       setReload((value) => value + 1);
     } catch {
       setMessage({ kind: "error", text: "No pudimos cancelar la partida." });
@@ -1054,6 +1106,7 @@ export function MatchWorkspace({
                   const next = event.target.value as MatchStatus;
                   setStatus(next);
                   if (next !== "COMPLETED") {
+                    setVisibility("PRIVATE");
                     setParticipants((current) =>
                       current.map((participant) => ({
                         ...participant,
@@ -1089,15 +1142,23 @@ export function MatchWorkspace({
               }}
             />
             <label>
-              Visibilidad
+              Mostrar en mi perfil
               <select
                 name="visibility"
-                defaultValue={editing?.visibility ?? "PRIVATE"}
-                key={editing?.id ?? "new-visibility"}
+                value={visibility}
+                disabled={status !== "COMPLETED"}
+                onChange={(event) =>
+                  setVisibility(event.target.value as "PRIVATE" | "PUBLIC")
+                }
               >
-                <option value="PRIVATE">Privada</option>
-                <option value="PUBLIC">Pública</option>
+                <option value="PRIVATE">No mostrar</option>
+                <option value="PUBLIC">Mostrar</option>
               </select>
+              <small>
+                {status === "COMPLETED"
+                  ? "Esta elección solo afecta lo que aparece en tu perfil."
+                  : "Las partidas no completadas siempre son privadas."}
+              </small>
             </label>
           </div>
           <label>
@@ -1673,7 +1734,7 @@ export function MatchWorkspace({
                 <dd>{detailMatch.location ?? "Sin registrar"}</dd>
               </div>
               <div>
-                <dt>Visibilidad</dt>
+                <dt>En tu perfil</dt>
                 <dd>{visibilityLabels[detailMatch.visibility]}</dd>
               </div>
               <div>
@@ -1723,6 +1784,50 @@ export function MatchWorkspace({
               <h3>Notas</h3>
               <p>{detailMatch.notes ?? "Sin notas registradas."}</p>
             </section>
+
+            {detailMatch.status === "COMPLETED" ? (
+              <section className="match-detail-profile-visibility">
+                <div>
+                  <h3>Mostrar en mi perfil</h3>
+                  <p>
+                    Esta elección es personal y no cambia lo que los demás
+                    participantes muestran en sus perfiles.
+                  </p>
+                </div>
+                <button
+                  className={
+                    detailMatch.visibility === "PUBLIC"
+                      ? "secondary-action"
+                      : "primary-action"
+                  }
+                  type="button"
+                  disabled={detailVisibilityPending}
+                  onClick={() => void toggleDetailProfileVisibility()}
+                >
+                  {detailVisibilityPending
+                    ? "Guardando…"
+                    : detailMatch.visibility === "PUBLIC"
+                      ? "Ocultar de mi perfil"
+                      : "Mostrar en mi perfil"}
+                </button>
+                {detailVisibilityMessage ? (
+                  <p
+                    className={
+                      detailVisibilityMessage.kind === "success"
+                        ? "success-message"
+                        : "error-message"
+                    }
+                    role={
+                      detailVisibilityMessage.kind === "success"
+                        ? "status"
+                        : "alert"
+                    }
+                  >
+                    {detailVisibilityMessage.text}
+                  </p>
+                ) : null}
+              </section>
+            ) : null}
 
             {detailMatch.status === "COMPLETED" ? (
               <section className="match-detail-personal-rating">

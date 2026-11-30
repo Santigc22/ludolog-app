@@ -6,6 +6,7 @@ import {
   MatchListQuerySchema,
   RateMatchRequestSchema,
   UpdateMatchRequestSchema,
+  UpdateMatchProfileVisibilityRequestSchema,
   type ErrorResponse,
   type MatchIdParams,
   type MatchInvitationIdParams,
@@ -25,6 +26,7 @@ import {
   listMatchesForUser,
   respondToMatchInvitationForUser,
   rateMatchForUser,
+  updateMatchProfileVisibilityForUser,
   updateMatchForUser,
 } from "./match.service.js";
 
@@ -193,6 +195,37 @@ export const rateMatch: RequestHandler<
         params.data.matchId,
         userId(request),
         body.data.rating,
+      ),
+    );
+};
+
+export const updateMatchProfileVisibility: RequestHandler<
+  MatchIdParams,
+  MatchResponse | ErrorResponse
+> = async (request, response) => {
+  const params = MatchIdParamsSchema.safeParse(request.params);
+  const body = UpdateMatchProfileVisibilityRequestSchema.safeParse(
+    request.body,
+  );
+  if (!params.success || !body.success) {
+    throw new ApplicationError({
+      code: "VALIDATION_ERROR",
+      message: "The request is invalid.",
+      statusCode: 400,
+      details: {
+        params: params.success ? undefined : params.error.flatten().fieldErrors,
+        fields: body.success ? undefined : body.error.flatten().fieldErrors,
+      },
+    });
+  }
+  response.setHeader("Cache-Control", "no-store");
+  response
+    .status(200)
+    .json(
+      await updateMatchProfileVisibilityForUser(
+        params.data.matchId,
+        userId(request),
+        body.data,
       ),
     );
 };

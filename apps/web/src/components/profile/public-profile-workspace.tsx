@@ -8,6 +8,8 @@ import type { PublicProfile } from "@ludoteca/contracts";
 import { ApiRequestError } from "../../lib/api/client";
 import { getPublicProfile } from "../../lib/api/profile";
 import { ManagedImage } from "../media/managed-image";
+import { PublicProfileMatches } from "./public-profile-matches";
+import { PublicStatisticsPreview } from "../statistics/public-statistics-preview";
 
 type ViewState = "loading" | "ready" | "not-found" | "anonymous" | "error";
 
@@ -103,16 +105,27 @@ export function PublicProfileWorkspace({ username }: { username: string }) {
           {profile.locationText ? (
             <p className="public-profile-location">⌖ {profile.locationText}</p>
           ) : null}
-          {profile.collections.length > 0 ? (
+          {profile.publicCollectionCount > 0 ? (
             <a
               className="primary-action link-action"
-              href="#ludotecas-publicas"
+              href={
+                profile.publicCollectionCount > 3
+                  ? `/usuarios/${encodeURIComponent(profile.username)}/ludotecas`
+                  : "#ludotecas-publicas"
+              }
             >
-              Ver ludotecas ({profile.collections.length})
+              Ver ludotecas ({profile.publicCollectionCount})
             </a>
           ) : null}
         </div>
       </div>
+
+      <PublicStatisticsPreview
+        username={profile.username}
+        profileLabel={label}
+      />
+
+      <PublicProfileMatches username={profile.username} />
 
       <section id="ludotecas-publicas" className="public-profile-collections">
         <header>
@@ -123,40 +136,50 @@ export function PublicProfileWorkspace({ username }: { username: string }) {
             ludotecas privadas permanecen ocultas incluso para sus amigos.
           </p>
         </header>
-        {profile.collections.length === 0 ? (
+        {profile.publicCollectionCount === 0 ? (
           <div className="collection-empty compact-empty">
             <h3>No hay ludotecas públicas</h3>
             <p>Este usuario todavía no comparte ninguna colección.</p>
           </div>
         ) : (
-          <div className="public-profile-collection-grid">
-            {profile.collections.map((collection) => (
-              <article
-                key={collection.id}
-                className="public-profile-collection-card"
+          <>
+            <div className="public-profile-collection-grid">
+              {profile.collections.map((collection) => (
+                <article
+                  key={collection.id}
+                  className="public-profile-collection-card"
+                >
+                  <div>
+                    <span className="visibility-chip visibility-public">
+                      Pública
+                    </span>
+                    <h3>{collection.name}</h3>
+                    <p>{collection.description ?? "Sin descripción."}</p>
+                  </div>
+                  <footer>
+                    <span>
+                      {collection.copyCount}{" "}
+                      {collection.copyCount === 1 ? "copia" : "copias"}
+                    </span>
+                    <Link
+                      className="secondary-action link-action"
+                      href={`/ludotecas/${collection.id}`}
+                    >
+                      Ver colección
+                    </Link>
+                  </footer>
+                </article>
+              ))}
+            </div>
+            {profile.publicCollectionCount > 3 ? (
+              <Link
+                className="secondary-action link-action public-profile-see-all"
+                href={`/usuarios/${encodeURIComponent(profile.username)}/ludotecas`}
               >
-                <div>
-                  <span className="visibility-chip visibility-public">
-                    Pública
-                  </span>
-                  <h3>{collection.name}</h3>
-                  <p>{collection.description ?? "Sin descripción."}</p>
-                </div>
-                <footer>
-                  <span>
-                    {collection.copyCount}{" "}
-                    {collection.copyCount === 1 ? "copia" : "copias"}
-                  </span>
-                  <Link
-                    className="secondary-action link-action"
-                    href={`/ludotecas/${collection.id}`}
-                  >
-                    Ver colección
-                  </Link>
-                </footer>
-              </article>
-            ))}
-          </div>
+                Ver todas las ludotecas ({profile.publicCollectionCount})
+              </Link>
+            ) : null}
+          </>
         )}
       </section>
     </section>

@@ -162,6 +162,41 @@
       "when": 1795639708964,
       "tag": "0022_narrow_scourge",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795795646173,
+      "tag": "0023_spooky_thunderbolt_ross",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795805666993,
+      "tag": "0024_exotic_puma",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795995189218,
+      "tag": "0025_living_yellowjacket",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795996687397,
+      "tag": "0026_clammy_thunderbird",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796004942025,
+      "tag": "0027_remarkable_fat_cobra",
+      "breakpoints": true
     }
   ]
 }

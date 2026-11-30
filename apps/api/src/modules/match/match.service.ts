@@ -7,9 +7,14 @@ import type {
   MatchResponse,
   NormalizedCreateMatchRequest,
   NormalizedUpdateMatchRequest,
+  UpdateMatchProfileVisibilityRequest,
 } from "@ludoteca/contracts";
 
 import { ApplicationError } from "../../errors/application-error.js";
+import {
+  refreshAchievementsAfterMatchChange,
+  refreshAchievementsAfterUserChange,
+} from "../achievement/achievement.service.js";
 import {
   createMatch,
   findAvailableCopiesForMatch,
@@ -17,6 +22,7 @@ import {
   findMatches,
   respondToMatchInvitation,
   rateAccessibleMatch,
+  updateAccessibleMatchProfileVisibility,
   updateMatch,
 } from "./match.repository.js";
 
@@ -50,6 +56,11 @@ function creationError(
       "Only completed matches can update a game rating.",
       400,
     ],
+    visibility_not_allowed: [
+      "MATCH_VISIBILITY_NOT_ALLOWED",
+      "Only completed matches can be public.",
+      400,
+    ],
   } as const;
   if (result.kind === "participant_range") {
     throw new ApplicationError({
@@ -69,7 +80,12 @@ export async function respondToMatchInvitationForUser(
   decision: "ACCEPTED" | "DECLINED",
 ): Promise<MatchInvitationMutationResponse> {
   const result = await respondToMatchInvitation(invitationId, userId, decision);
-  if (result.kind === "success") return result.response;
+  if (result.kind === "success") {
+    if (decision === "ACCEPTED") {
+      await refreshAchievementsAfterUserChange(userId);
+    }
+    return result.response;
+  }
   if (result.kind === "invitation_not_found") {
     throw new ApplicationError({
       code: "MATCH_INVITATION_NOT_FOUND",
@@ -106,12 +122,38 @@ export async function rateMatchForUser(
   });
 }
 
+export async function updateMatchProfileVisibilityForUser(
+  matchId: string,
+  userId: string,
+  input: UpdateMatchProfileVisibilityRequest,
+): Promise<MatchResponse> {
+  const result = await updateAccessibleMatchProfileVisibility(
+    matchId,
+    userId,
+    input.visibility,
+  );
+  if (result.kind === "success") return { match: result.match };
+  if (result.kind === "match_not_found") {
+    throw new ApplicationError({
+      code: "MATCH_NOT_FOUND",
+      message: "The match does not exist.",
+      statusCode: 404,
+    });
+  }
+  throw new ApplicationError({
+    code: "MATCH_VISIBILITY_NOT_ALLOWED",
+    message: "Only completed matches can be shown on a profile.",
+    statusCode: 400,
+  });
+}
+
 export async function createMatchForUser(
   userId: string,
   input: NormalizedCreateMatchRequest,
 ): Promise<MatchResponse> {
   const result = await createMatch(userId, input);
   if (result.kind !== "success") return creationError(result);
+  await refreshAchievementsAfterMatchChange(result.match.id);
   return { match: result.match };
 }
 
@@ -150,7 +192,10 @@ export async function updateMatchForUser(
   input: NormalizedUpdateMatchRequest,
 ): Promise<MatchResponse> {
   const result = await updateMatch(matchId, userId, input);
-  if (result.kind === "success") return { match: result.match };
+  if (result.kind === "success") {
+    await refreshAchievementsAfterMatchChange(matchId);
+    return { match: result.match };
+  }
   if (result.kind === "match_not_found") {
     throw new ApplicationError({
       code: "MATCH_NOT_FOUND",
@@ -184,6 +229,13 @@ export async function updateMatchForUser(
     throw new ApplicationError({
       code: "MATCH_RATING_NOT_ALLOWED",
       message: "Only completed matches can update a game rating.",
+      statusCode: 400,
+    });
+  }
+  if (result.kind === "visibility_not_allowed") {
+    throw new ApplicationError({
+      code: "MATCH_VISIBILITY_NOT_ALLOWED",
+      message: "Only completed matches can be public.",
       statusCode: 400,
     });
   }

@@ -59,6 +59,7 @@ type MatchValidationRow = Readonly<{
   min_players: number;
   max_players: number;
   status_code: Match["status"];
+  visibility_code: Match["visibility"];
   copy_id: string | null;
 }>;
 
@@ -87,6 +88,7 @@ export type CreateMatchResult =
   | Readonly<{ kind: "participant_range"; minimum: number; maximum: number }>
   | Readonly<{ kind: "participant_user_not_found" }>
   | Readonly<{ kind: "rating_not_allowed" }>
+  | Readonly<{ kind: "visibility_not_allowed" }>
   | Readonly<{ kind: "success"; match: Match }>;
 
 export type UpdateMatchResult =
@@ -96,6 +98,7 @@ export type UpdateMatchResult =
   | Readonly<{ kind: "participant_user_not_found" }>
   | Readonly<{ kind: "final_outcome_not_allowed" }>
   | Readonly<{ kind: "rating_not_allowed" }>
+  | Readonly<{ kind: "visibility_not_allowed" }>
   | Readonly<{ kind: "success"; match: Match }>;
 
 export type RespondToMatchInvitationResult =
@@ -113,6 +116,11 @@ export type RateMatchResult =
   | Readonly<{ kind: "match_not_found" }>
   | Readonly<{ kind: "rating_not_allowed" }>
   | Readonly<{ kind: "success"; response: RateMatchResponse }>;
+
+export type UpdateMatchProfileVisibilityResult =
+  | Readonly<{ kind: "match_not_found" }>
+  | Readonly<{ kind: "visibility_not_allowed" }>
+  | Readonly<{ kind: "success"; match: Match }>;
 
 async function updateGameRating(
   client: PoolClient,
@@ -185,7 +193,13 @@ const matchSelect = (viewerParameter: number) => `
          matches.copy_id, copies.alias AS copy_alias,
          matches.collection_id, collections.name AS collection_name,
          matches.created_by_user_id, matches.status_code,
-         matches.visibility_code, matches.started_at,
+         COALESCE((
+           SELECT match_user_preferences.visibility_code
+           FROM match_user_preferences
+           WHERE match_user_preferences.match_id = matches.id
+             AND match_user_preferences.user_id = $${viewerParameter}
+         ), 'PRIVATE') AS visibility_code,
+         matches.started_at,
          matches.duration_minutes, matches.location_text, matches.notes,
          (
            SELECT user_game_ratings.rating
@@ -436,6 +450,9 @@ export async function createMatch(
   const client = await databasePool.connect();
   try {
     await client.query("BEGIN");
+    if (input.visibility === "PUBLIC" && input.status !== "COMPLETED") {
+      return rollback(client, { kind: "visibility_not_allowed" } as const);
+    }
     const game = await client.query<{
       id: string;
       min_players: number;
@@ -513,9 +530,9 @@ export async function createMatch(
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO matches (
          game_id, game_edition_id, copy_id, collection_id,
-         created_by_user_id, status_code, visibility_code, started_at,
+         created_by_user_id, status_code, started_at,
          duration_minutes, location_text, notes
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING id`,
       [
         input.gameId,
@@ -524,7 +541,6 @@ export async function createMatch(
         collectionId,
         userId,
         input.status,
-        input.visibility,
         new Date(input.startedAt),
         input.durationMinutes ?? null,
         input.location ?? null,
@@ -532,6 +548,12 @@ export async function createMatch(
       ],
     );
     const matchId = inserted.rows[0]!.id;
+    await client.query(
+      `INSERT INTO match_user_preferences (
+         match_id, user_id, visibility_code
+       ) VALUES ($1, $2, $3)`,
+      [matchId, userId, input.visibility],
+    );
     if (
       !(await insertParticipants(client, matchId, userId, input.participants))
     ) {
@@ -696,6 +718,62 @@ export async function rateAccessibleMatch(
   }
 }
 
+export async function updateAccessibleMatchProfileVisibility(
+  matchId: string,
+  userId: string,
+  visibility: Match["visibility"],
+): Promise<UpdateMatchProfileVisibilityResult> {
+  const client = await databasePool.connect();
+  try {
+    await client.query("BEGIN");
+    const found = await client.query<{ status_code: Match["status"] }>(
+      `SELECT matches.status_code
+       FROM matches
+       WHERE matches.id = $1 AND (
+         matches.created_by_user_id = $2 OR EXISTS (
+           SELECT 1 FROM match_participant_invitations
+           WHERE match_participant_invitations.match_id = matches.id
+             AND match_participant_invitations.invited_user_id = $2
+             AND match_participant_invitations.status_code = 'ACCEPTED'
+         )
+       )
+       FOR SHARE OF matches`,
+      [matchId, userId],
+    );
+    const match = found.rows[0];
+    if (!match) {
+      return rollback(client, { kind: "match_not_found" } as const);
+    }
+    if (visibility === "PUBLIC" && match.status_code !== "COMPLETED") {
+      return rollback(client, { kind: "visibility_not_allowed" } as const);
+    }
+    await client.query(
+      `INSERT INTO match_user_preferences (
+         match_id, user_id, visibility_code
+       ) VALUES ($1, $2, $3)
+       ON CONFLICT (match_id, user_id) DO UPDATE
+         SET visibility_code = EXCLUDED.visibility_code,
+             updated_at = clock_timestamp()`,
+      [matchId, userId, visibility],
+    );
+    await client.query(
+      `INSERT INTO audit_logs (
+         actor_user_id, action, resource_type, resource_id, context
+       ) VALUES ($1, 'match.profile_visibility.updated', 'MATCH', $2, $3::jsonb)`,
+      [userId, matchId, JSON.stringify({ visibility })],
+    );
+    await client.query("COMMIT");
+    const updated = await findMatchWithClient(client, matchId, userId);
+    if (updated === null) throw new Error("Updated match disappeared");
+    return { kind: "success", match: updated };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function findAvailableCopiesForMatch(
   userId: string,
   gameId: string,
@@ -744,9 +822,15 @@ export async function updateMatch(
     await client.query("BEGIN");
     const locked = await client.query<MatchValidationRow>(
       `SELECT matches.id, matches.game_id, games.min_players,
-              games.max_players, matches.status_code, matches.copy_id
+              games.max_players, matches.status_code,
+              COALESCE(match_user_preferences.visibility_code, 'PRIVATE')
+                AS visibility_code,
+              matches.copy_id
        FROM matches
        INNER JOIN games ON games.id = matches.game_id
+       LEFT JOIN match_user_preferences
+         ON match_user_preferences.match_id = matches.id
+        AND match_user_preferences.user_id = $2
        WHERE matches.id = $1 AND matches.created_by_user_id = $2
        FOR UPDATE OF matches`,
       [matchId, userId],
@@ -756,6 +840,9 @@ export async function updateMatch(
       return rollback(client, { kind: "match_not_found" } as const);
     }
     const nextStatus = input.status ?? current.status_code;
+    if (input.visibility === "PUBLIC" && nextStatus !== "COMPLETED") {
+      return rollback(client, { kind: "visibility_not_allowed" } as const);
+    }
     if (input.participants !== undefined) {
       if (
         input.participants.length < current.min_players ||
@@ -841,7 +928,6 @@ export async function updateMatch(
     }
     const fields = [
       ["status", "status_code"],
-      ["visibility", "visibility_code"],
       ["durationMinutes", "duration_minutes"],
       ["location", "location_text"],
       ["notes", "notes"],
@@ -852,6 +938,10 @@ export async function updateMatch(
         assignments.push(`${column} = $${values.length}`);
       }
     }
+    const nextVisibility =
+      nextStatus === "COMPLETED"
+        ? (input.visibility ?? current.visibility_code)
+        : "PRIVATE";
     if (input.startedAt !== undefined) {
       values.push(new Date(input.startedAt));
       assignments.push(`started_at = $${values.length}`);
@@ -863,6 +953,20 @@ export async function updateMatch(
          SET ${assignments.join(", ")}, updated_at = clock_timestamp()
          WHERE id = $${values.length}`,
         values,
+      );
+    }
+    if (
+      input.visibility !== undefined ||
+      nextVisibility !== current.visibility_code
+    ) {
+      await client.query(
+        `INSERT INTO match_user_preferences (
+           match_id, user_id, visibility_code
+         ) VALUES ($1, $2, $3)
+         ON CONFLICT (match_id, user_id) DO UPDATE
+           SET visibility_code = EXCLUDED.visibility_code,
+               updated_at = clock_timestamp()`,
+        [matchId, userId, nextVisibility],
       );
     }
     if (input.participants !== undefined) {
@@ -905,6 +1009,18 @@ export async function updateMatch(
           kind: "participant_user_not_found",
         } as const);
       }
+      await client.query(
+        `DELETE FROM match_user_preferences
+         WHERE match_id = $1 AND user_id <> $2
+           AND NOT EXISTS (
+             SELECT 1 FROM match_participant_invitations
+             WHERE match_participant_invitations.match_id = $1
+               AND match_participant_invitations.invited_user_id =
+                   match_user_preferences.user_id
+               AND match_participant_invitations.status_code = 'ACCEPTED'
+           )`,
+        [matchId, userId],
+      );
     }
     await client.query(
       `INSERT INTO audit_logs (
@@ -963,6 +1079,13 @@ export async function respondToMatchInvitation(
          SET user_id = $1, guest_name = NULL
          WHERE id = $2`,
         [userId, invitation.match_participant_id],
+      );
+      await client.query(
+        `INSERT INTO match_user_preferences (
+           match_id, user_id, visibility_code
+         ) VALUES ($1, $2, 'PRIVATE')
+         ON CONFLICT (match_id, user_id) DO NOTHING`,
+        [invitation.match_id, userId],
       );
     }
     await client.query(

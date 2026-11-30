@@ -5,7 +5,10 @@ import { requireAuth, requireCsrf } from "../../middleware/authentication.js";
 import { requirePermission } from "../../middleware/authorization.js";
 import {
   getOwnProfile,
+  getPublicProfileCollections,
   getPublicProfile,
+  getPublicProfileMatchDetail,
+  getPublicProfileMatches,
   patchOwnProfile,
 } from "./profile.controller.js";
 
@@ -24,6 +27,24 @@ profileRouter.options(
   },
 );
 profileRouter.get("/profiles/me", requireWebOrigin, requireAuth, getOwnProfile);
+profileRouter.get(
+  "/profiles/:username/matches/:matchId",
+  requireWebOrigin,
+  requireAuth,
+  getPublicProfileMatchDetail,
+);
+profileRouter.get(
+  "/profiles/:username/matches",
+  requireWebOrigin,
+  requireAuth,
+  getPublicProfileMatches,
+);
+profileRouter.get(
+  "/profiles/:username/collections",
+  requireWebOrigin,
+  requireAuth,
+  getPublicProfileCollections,
+);
 profileRouter.get(
   "/profiles/:username",
   requireWebOrigin,

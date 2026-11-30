@@ -8,6 +8,8 @@ import {
   MatchListResponseSchema,
   MatchResponseSchema,
   NotificationListResponseSchema,
+  PublicProfileMatchListResponseSchema,
+  PublicProfileMatchDetailResponseSchema,
   RateMatchResponseSchema,
   RegisterResponseSchema,
 } from "@ludoteca/contracts";
@@ -22,6 +24,7 @@ import {
 
 type TestUser = Readonly<{
   id: string;
+  username: string;
   cookie: string;
   csrf: string;
 }>;
@@ -51,6 +54,7 @@ async function register(label: string): Promise<TestUser> {
   const body = RegisterResponseSchema.parse(await response.json());
   return {
     id: body.user.id,
+    username: body.user.username,
     cookie: (response.headers.get("set-cookie") ?? "").split(";", 1)[0]!,
     csrf: body.csrfToken,
   };
@@ -76,9 +80,12 @@ async function createInvitationMatch() {
     body: JSON.stringify({
       gameId,
       startedAt: "2026-11-25T19:00:00.000Z",
+      location: "Casa de la creadora",
+      notes: "Noche de prueba con información compartida",
       participants: [
         { userId: creator.id, outcome: "WIN", score: 10 },
         { invitedUserId: friend.id, outcome: "LOSS", score: 4 },
+        { guestName: "Nombre local privado", outcome: "LOSS", score: 2 },
       ],
     }),
   });
@@ -203,6 +210,7 @@ test("accepts a friend invitation and exposes one shared read-only match", async
   expect(shared[0]).toMatchObject({
     id: created.id,
     canEdit: false,
+    visibility: "PRIVATE",
     viewerRating: 8.7,
   });
   expect(shared[0]!.participants).toContainEqual(
@@ -212,6 +220,159 @@ test("accepts a friend invitation and exposes one shared read-only match", async
       invitationStatus: "ACCEPTED",
     }),
   );
+
+  const hiddenFromFriendProfile = await fetch(
+    `${baseUrl}/api/v1/profiles/${friend.username}/matches`,
+    { headers: headers(creator) },
+  );
+  expect(
+    PublicProfileMatchListResponseSchema.parse(
+      await hiddenFromFriendProfile.json(),
+    ).matches,
+  ).toEqual([]);
+
+  const shareForFriend = await fetch(
+    `${baseUrl}/api/v1/matches/${created.id}/profile-visibility`,
+    {
+      method: "PUT",
+      headers: headers(friend, true),
+      body: JSON.stringify({ visibility: "PUBLIC" }),
+    },
+  );
+  expect(shareForFriend.status).toBe(200);
+  expect(
+    MatchResponseSchema.parse(await shareForFriend.json()).match,
+  ).toMatchObject({ canEdit: false, visibility: "PUBLIC" });
+
+  const shownOnFriendProfile = await fetch(
+    `${baseUrl}/api/v1/profiles/${friend.username}/matches`,
+    { headers: headers(creator) },
+  );
+  expect(
+    PublicProfileMatchListResponseSchema.parse(
+      await shownOnFriendProfile.json(),
+    ).matches,
+  ).toEqual([
+    expect.objectContaining({
+      id: created.id,
+      profileOwnerOutcome: "LOSS",
+      profileOwnerScore: 4,
+    }),
+  ]);
+
+  const creatorProfileBeforeSharing = await fetch(
+    `${baseUrl}/api/v1/profiles/${creator.username}/matches`,
+    { headers: headers(friend) },
+  );
+  expect(
+    PublicProfileMatchListResponseSchema.parse(
+      await creatorProfileBeforeSharing.json(),
+    ).matches,
+  ).toEqual([]);
+  const shareForCreator = await fetch(
+    `${baseUrl}/api/v1/matches/${created.id}/profile-visibility`,
+    {
+      method: "PUT",
+      headers: headers(creator, true),
+      body: JSON.stringify({ visibility: "PUBLIC" }),
+    },
+  );
+  expect(shareForCreator.status).toBe(200);
+  const shownOnCreatorProfile = await fetch(
+    `${baseUrl}/api/v1/profiles/${creator.username}/matches`,
+    { headers: headers(friend) },
+  );
+  expect(
+    PublicProfileMatchListResponseSchema.parse(
+      await shownOnCreatorProfile.json(),
+    ).matches,
+  ).toEqual([expect.objectContaining({ id: created.id })]);
+
+  const friendDetailResponse = await fetch(
+    `${baseUrl}/api/v1/profiles/${friend.username}/matches/${created.id}`,
+    { headers: headers(creator) },
+  );
+  expect(friendDetailResponse.status).toBe(200);
+  const friendDetail = PublicProfileMatchDetailResponseSchema.parse(
+    await friendDetailResponse.json(),
+  ).match;
+  expect(friendDetail).toMatchObject({
+    creatorDetailsVisible: false,
+    location: null,
+    notes: null,
+  });
+  expect(friendDetail.participants).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        identity: "PROFILE",
+        username: creator.username,
+      }),
+      expect.objectContaining({
+        identity: "PROFILE",
+        username: friend.username,
+      }),
+      expect.objectContaining({
+        identity: "GUEST",
+        displayName: "Invitado",
+        username: null,
+      }),
+    ]),
+  );
+  expect(JSON.stringify(friendDetail)).not.toContain("Nombre local privado");
+
+  const creatorDetailResponse = await fetch(
+    `${baseUrl}/api/v1/profiles/${creator.username}/matches/${created.id}`,
+    { headers: headers(friend) },
+  );
+  const creatorDetail = PublicProfileMatchDetailResponseSchema.parse(
+    await creatorDetailResponse.json(),
+  ).match;
+  expect(creatorDetail).toMatchObject({
+    creatorDetailsVisible: true,
+    location: "Casa de la creadora",
+    notes: "Noche de prueba con información compartida",
+  });
+
+  const hideForCreator = await fetch(
+    `${baseUrl}/api/v1/matches/${created.id}/profile-visibility`,
+    {
+      method: "PUT",
+      headers: headers(creator, true),
+      body: JSON.stringify({ visibility: "PRIVATE" }),
+    },
+  );
+  expect(hideForCreator.status).toBe(200);
+  const friendDetailAfterCreatorHides = await fetch(
+    `${baseUrl}/api/v1/profiles/${friend.username}/matches/${created.id}`,
+    { headers: headers(creator) },
+  );
+  const privateCreatorParticipant =
+    PublicProfileMatchDetailResponseSchema.parse(
+      await friendDetailAfterCreatorHides.json(),
+    ).match.participants.find(({ seatOrder }) => seatOrder === 1);
+  expect(privateCreatorParticipant).toMatchObject({
+    identity: "PRIVATE",
+    displayName: "Participante privado",
+    username: null,
+  });
+  const creatorProfileAfterHiding = await fetch(
+    `${baseUrl}/api/v1/profiles/${creator.username}/matches`,
+    { headers: headers(friend) },
+  );
+  expect(
+    PublicProfileMatchListResponseSchema.parse(
+      await creatorProfileAfterHiding.json(),
+    ).matches,
+  ).toEqual([]);
+  const friendProfileStillShared = await fetch(
+    `${baseUrl}/api/v1/profiles/${friend.username}/matches`,
+    { headers: headers(creator) },
+  );
+  expect(
+    PublicProfileMatchListResponseSchema.parse(
+      await friendProfileStillShared.json(),
+    ).matches,
+  ).toEqual([expect.objectContaining({ id: created.id })]);
 
   const ownerParticipant = created.participants.find(
     ({ userId }) => userId === creator.id,
@@ -240,9 +401,10 @@ test("accepts a friend invitation and exposes one shared read-only match", async
     }),
   });
   expect(editResponse.status).toBe(200);
-  expect(
-    MatchResponseSchema.parse(await editResponse.json()).match.participants,
-  ).toContainEqual(
+  const editedMatch = MatchResponseSchema.parse(
+    await editResponse.json(),
+  ).match;
+  expect(editedMatch.participants).toContainEqual(
     expect.objectContaining({
       userId: friend.id,
       invitedUserId: friend.id,
@@ -260,6 +422,54 @@ test("accepts a friend invitation and exposes one shared read-only match", async
   expect(ErrorResponseSchema.parse(await forbiddenEdit.json()).error.code).toBe(
     "MATCH_NOT_FOUND",
   );
+
+  const ownerAfterEdit = editedMatch.participants.find(
+    ({ userId }) => userId === creator.id,
+  )!;
+  const friendAfterEdit = editedMatch.participants.find(
+    ({ invitedUserId }) => invitedUserId === friend.id,
+  )!;
+  const markIncomplete = await fetch(
+    `${baseUrl}/api/v1/matches/${created.id}`,
+    {
+      method: "PATCH",
+      headers: headers(creator, true),
+      body: JSON.stringify({
+        status: "INCOMPLETE",
+        participants: [
+          {
+            participantId: ownerAfterEdit.id,
+            userId: creator.id,
+            outcome: "NO_RESULT",
+            score: 11,
+          },
+          {
+            participantId: friendAfterEdit.id,
+            invitedUserId: friend.id,
+            outcome: "NO_RESULT",
+            score: 5,
+          },
+        ],
+      }),
+    },
+  );
+  expect(markIncomplete.status).toBe(200);
+  const friendAfterIncomplete = await fetch(
+    `${baseUrl}/api/v1/matches/${created.id}`,
+    { headers: headers(friend) },
+  );
+  expect(
+    MatchResponseSchema.parse(await friendAfterIncomplete.json()).match,
+  ).toMatchObject({ status: "INCOMPLETE", visibility: "PRIVATE" });
+  const friendProfileAfterIncomplete = await fetch(
+    `${baseUrl}/api/v1/profiles/${friend.username}/matches`,
+    { headers: headers(creator) },
+  );
+  expect(
+    PublicProfileMatchListResponseSchema.parse(
+      await friendProfileAfterIncomplete.json(),
+    ).matches,
+  ).toEqual([]);
 });
 
 test("declining keeps the creator's match without adding it to the invitee", async () => {

@@ -294,6 +294,86 @@ export const notifications = pgTable(
   ],
 );
 
+export const achievementDefinitions = pgTable(
+  "achievement_definitions",
+  {
+    code: varchar("code", { length: 80 }).primaryKey(),
+    categoryCode: varchar("category_code", { length: 30 }).notNull(),
+    metricCode: varchar("metric_code", { length: 40 }).notNull(),
+    name: varchar("name", { length: 140 }).notNull().unique(),
+    description: varchar("description", { length: 400 }).notNull(),
+    badgeKey: varchar("badge_key", { length: 100 }).notNull().unique(),
+    threshold: integer("threshold").notNull(),
+    sortOrder: integer("sort_order").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: technicalTimestamp("created_at"),
+    updatedAt: technicalTimestamp("updated_at"),
+  },
+  (table) => [
+    index("achievement_definitions_category_sort_idx").on(
+      table.categoryCode,
+      table.sortOrder,
+    ),
+    uniqueIndex("achievement_definitions_active_category_sort_unique")
+      .on(table.categoryCode, table.sortOrder)
+      .where(sql`${table.isActive} = true`),
+    check(
+      "achievement_definitions_category_allowed",
+      sql`${table.categoryCode} IN ('COLLECTION', 'MATCHES', 'VICTORIES', 'SOCIAL')`,
+    ),
+    check(
+      "achievement_definitions_metric_allowed",
+      sql`${table.metricCode} IN ('OWNED_DISTINCT_GAMES', 'COMPLETED_MATCHES', 'WINS', 'ACCEPTED_FRIENDS')`,
+    ),
+    check(
+      "achievement_definitions_category_metric_consistent",
+      sql`(${table.categoryCode} = 'COLLECTION' AND ${table.metricCode} = 'OWNED_DISTINCT_GAMES') OR (${table.categoryCode} = 'MATCHES' AND ${table.metricCode} = 'COMPLETED_MATCHES') OR (${table.categoryCode} = 'VICTORIES' AND ${table.metricCode} = 'WINS') OR (${table.categoryCode} = 'SOCIAL' AND ${table.metricCode} = 'ACCEPTED_FRIENDS')`,
+    ),
+    check(
+      "achievement_definitions_threshold_positive",
+      sql`${table.threshold} > 0`,
+    ),
+    check(
+      "achievement_definitions_sort_order_positive",
+      sql`${table.sortOrder} > 0`,
+    ),
+  ],
+);
+
+export const userAchievements = pgTable(
+  "user_achievements",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    achievementCode: varchar("achievement_code", { length: 80 })
+      .notNull()
+      .references(() => achievementDefinitions.code),
+    progressAtUnlock: integer("progress_at_unlock").notNull(),
+    unlockedAt: technicalTimestamp("unlocked_at"),
+    seenAt: timestamp("seen_at", {
+      withTimezone: true,
+      mode: "date",
+      precision: 3,
+    }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.achievementCode] }),
+    index("user_achievements_code_unlocked_idx").on(
+      table.achievementCode,
+      table.unlockedAt,
+    ),
+    check(
+      "user_achievements_progress_positive",
+      sql`${table.progressAtUnlock} > 0`,
+    ),
+    check(
+      "user_achievements_seen_after_unlock",
+      sql`${table.seenAt} IS NULL OR ${table.seenAt} >= ${table.unlockedAt}`,
+    ),
+  ],
+);
+
 export const userRoles = pgTable(
   "user_roles",
   {
@@ -883,9 +963,6 @@ export const matches = pgTable(
     statusCode: varchar("status_code", { length: 30 })
       .notNull()
       .references(() => matchStatuses.code),
-    visibilityCode: varchar("visibility_code", { length: 30 })
-      .notNull()
-      .references(() => visibilityLevels.code),
     startedAt: timestamp("started_at", {
       withTimezone: true,
       mode: "date",
@@ -920,12 +997,37 @@ export const matches = pgTable(
       sql`${table.statusCode} IN ('PLANNED', 'COMPLETED', 'INCOMPLETE', 'CANCELLED')`,
     ),
     check(
-      "matches_visibility_allowed",
-      sql`${table.visibilityCode} IN ('PRIVATE', 'PUBLIC')`,
-    ),
-    check(
       "matches_duration_valid",
       sql`${table.durationMinutes} IS NULL OR ${table.durationMinutes} >= 0`,
+    ),
+  ],
+);
+
+export const matchUserPreferences = pgTable(
+  "match_user_preferences",
+  {
+    matchId: uuid("match_id")
+      .notNull()
+      .references(() => matches.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    visibilityCode: varchar("visibility_code", { length: 30 })
+      .notNull()
+      .default("PRIVATE")
+      .references(() => visibilityLevels.code),
+    createdAt: technicalTimestamp("created_at"),
+    updatedAt: technicalTimestamp("updated_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.matchId, table.userId] }),
+    index("match_user_preferences_user_visibility_idx").on(
+      table.userId,
+      table.visibilityCode,
+    ),
+    check(
+      "match_user_preferences_visibility_allowed",
+      sql`${table.visibilityCode} IN ('PRIVATE', 'PUBLIC')`,
     ),
   ],
 );

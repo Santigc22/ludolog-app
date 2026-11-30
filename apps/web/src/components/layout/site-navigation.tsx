@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from "react";
 
 import type { CurrentSessionResponse, GlobalRole } from "@ludoteca/contracts";
 
+import { ACHIEVEMENTS_CHANGED_EVENT } from "../../lib/achievements-attention";
+import { getAchievementAttention } from "../../lib/api/achievements";
 import { ManagedImage } from "../media/managed-image";
 import {
   getCurrentSession,
@@ -140,6 +142,7 @@ export function SiteNavigation() {
   const [wishlistAttention, setWishlistAttention] = useState(false);
   const [socialAttention, setSocialAttention] = useState(false);
   const [notificationsAttention, setNotificationsAttention] = useState(false);
+  const [achievementsAttention, setAchievementsAttention] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -180,6 +183,7 @@ export function SiteNavigation() {
           setWishlistAttention(false);
           setSocialAttention(false);
           setNotificationsAttention(false);
+          setAchievementsAttention(false);
           setSessionState("anonymous");
           setMenuOpen(false);
         });
@@ -297,6 +301,44 @@ export function SiteNavigation() {
     if (sessionState !== "authenticated" || !user) return;
     let active = true;
 
+    async function refreshAchievementAttention() {
+      if (pathname.startsWith("/logros")) {
+        setAchievementsAttention(false);
+        return;
+      }
+      try {
+        const response = await getAchievementAttention();
+        if (active) setAchievementsAttention(response.unseenCount > 0);
+      } catch {
+        // A secondary indicator must not block account navigation.
+      }
+    }
+
+    void refreshAchievementAttention();
+    const interval = window.setInterval(
+      () => void refreshAchievementAttention(),
+      30_000,
+    );
+    window.addEventListener("focus", refreshAchievementAttention);
+    window.addEventListener(
+      ACHIEVEMENTS_CHANGED_EVENT,
+      refreshAchievementAttention,
+    );
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshAchievementAttention);
+      window.removeEventListener(
+        ACHIEVEMENTS_CHANGED_EVENT,
+        refreshAchievementAttention,
+      );
+    };
+  }, [pathname, sessionState, user]);
+
+  useEffect(() => {
+    if (sessionState !== "authenticated" || !user) return;
+    let active = true;
+
     async function refreshSocialAttention() {
       if (pathname.startsWith("/centro-social")) {
         setSocialAttention(false);
@@ -375,6 +417,7 @@ export function SiteNavigation() {
       setWishlistAttention(false);
       setSocialAttention(false);
       setNotificationsAttention(false);
+      setAchievementsAttention(false);
       setSessionState("anonymous");
       setMenuOpen(false);
       router.replace("/");
@@ -386,6 +429,7 @@ export function SiteNavigation() {
         setWishlistAttention(false);
         setSocialAttention(false);
         setNotificationsAttention(false);
+        setAchievementsAttention(false);
         setSessionState("anonymous");
         setMenuOpen(false);
         router.replace("/");
@@ -431,7 +475,8 @@ export function SiteNavigation() {
           {(favoritesAttention ||
             wishlistAttention ||
             socialAttention ||
-            notificationsAttention) &&
+            notificationsAttention ||
+            achievementsAttention) &&
           !menuOpen ? (
             <span
               className="favorites-attention-dot favorites-attention-dot-avatar"
@@ -442,7 +487,8 @@ export function SiteNavigation() {
             {favoritesAttention ||
             wishlistAttention ||
             socialAttention ||
-            notificationsAttention
+            notificationsAttention ||
+            achievementsAttention
               ? "Tienes novedades por revisar en tu menú de usuario."
               : ""}
           </span>
@@ -484,16 +530,13 @@ export function SiteNavigation() {
                     />
                   ) : null}
                 </Link>
-                <button
-                  className="nav-user-menu-upcoming"
-                  type="button"
-                  aria-label="Estadísticas, próximamente"
-                  disabled
+                <Link
+                  href="/estadisticas"
+                  onNavigate={() => setMenuOpen(false)}
                 >
                   <StatisticsIcon />
-                  <span>Estadísticas</span>
-                  <small>Próximamente</small>
-                </button>
+                  Estadísticas
+                </Link>
                 <Link
                   className="nav-notifications-option"
                   href="/notificaciones"
@@ -536,16 +579,20 @@ export function SiteNavigation() {
                     />
                   ) : null}
                 </Link>
-                <button
-                  className="nav-user-menu-upcoming"
-                  type="button"
-                  aria-label="Logros, próximamente"
-                  disabled
+                <Link
+                  className="nav-achievements-option"
+                  href="/logros"
+                  onNavigate={() => setMenuOpen(false)}
                 >
                   <AchievementsIcon />
-                  <span>Logros</span>
-                  <small>Próximamente</small>
-                </button>
+                  Logros
+                  {achievementsAttention ? (
+                    <span
+                      className="favorites-attention-dot achievements-attention-dot-menu"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </Link>
                 <button
                   type="button"
                   disabled={logoutPending}

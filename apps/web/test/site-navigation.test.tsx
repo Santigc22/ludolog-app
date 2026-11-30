@@ -8,6 +8,7 @@ import {
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { SiteNavigation } from "../src/components/layout/site-navigation";
+import { ACHIEVEMENTS_CHANGED_EVENT } from "../src/lib/achievements-attention";
 import { SESSION_CHANGED_EVENT } from "../src/lib/api/auth";
 import {
   FAVORITES_ATTENTION_EVENT,
@@ -23,6 +24,7 @@ const getCurrentSession = vi.fn();
 const getOwnProfile = vi.fn();
 const getSocialAttention = vi.fn();
 const getNotificationAttention = vi.fn();
+const getAchievementAttention = vi.fn();
 const logout = vi.fn();
 const replace = vi.fn();
 let pathname = "/catalogo";
@@ -75,6 +77,11 @@ vi.mock("../src/lib/api/notifications", () => ({
     getNotificationAttention(...arguments_),
 }));
 
+vi.mock("../src/lib/api/achievements", () => ({
+  getAchievementAttention: (...arguments_: unknown[]) =>
+    getAchievementAttention(...arguments_),
+}));
+
 describe("SiteNavigation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -83,6 +90,7 @@ describe("SiteNavigation", () => {
     getOwnProfile.mockResolvedValue({ profile: ownProfile });
     getSocialAttention.mockResolvedValue({ unseenIncomingRequestCount: 0 });
     getNotificationAttention.mockResolvedValue({ unreadCount: 0 });
+    getAchievementAttention.mockResolvedValue({ unseenCount: 0 });
     logout.mockResolvedValue({ loggedOut: true });
   });
 
@@ -189,12 +197,14 @@ describe("SiteNavigation", () => {
       "href",
       "/centro-social",
     );
-    for (const option of [
-      "Estadísticas, próximamente",
-      "Logros, próximamente",
-    ]) {
-      expect(screen.getByRole("button", { name: option })).toBeDisabled();
-    }
+    expect(screen.getByRole("link", { name: "Estadísticas" })).toHaveAttribute(
+      "href",
+      "/estadisticas",
+    );
+    expect(screen.getByRole("link", { name: "Logros" })).toHaveAttribute(
+      "href",
+      "/logros",
+    );
     expect(screen.getByRole("link", { name: "Favoritos" })).toHaveAttribute(
       "href",
       "/favoritos",
@@ -327,6 +337,40 @@ describe("SiteNavigation", () => {
     await waitFor(() =>
       expect(
         document.querySelector(".notifications-attention-dot-menu"),
+      ).toBeNull(),
+    );
+  });
+
+  test("shows unseen achievement attention and clears it on the achievements page", async () => {
+    getCurrentSession.mockResolvedValue({ user: sessionUser });
+    getAchievementAttention.mockResolvedValue({ unseenCount: 3 });
+    const { rerender } = render(<SiteNavigation />);
+    const trigger = await screen.findByRole("button", { name: /Abrir men/u });
+
+    await waitFor(() =>
+      expect(
+        document.querySelector(".favorites-attention-dot-avatar"),
+      ).toBeVisible(),
+    );
+    fireEvent.click(trigger);
+    expect(
+      document.querySelector(".achievements-attention-dot-menu"),
+    ).toBeVisible();
+
+    getAchievementAttention.mockResolvedValue({ unseenCount: 0 });
+    act(() => window.dispatchEvent(new Event(ACHIEVEMENTS_CHANGED_EVENT)));
+    await waitFor(() =>
+      expect(
+        document.querySelector(".achievements-attention-dot-menu"),
+      ).toBeNull(),
+    );
+
+    getAchievementAttention.mockResolvedValue({ unseenCount: 3 });
+    pathname = "/logros";
+    rerender(<SiteNavigation />);
+    await waitFor(() =>
+      expect(
+        document.querySelector(".achievements-attention-dot-menu"),
       ).toBeNull(),
     );
   });

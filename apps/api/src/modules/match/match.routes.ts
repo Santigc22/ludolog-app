@@ -11,6 +11,7 @@ import {
   listAvailableMatchCopies,
   listMatches,
   rateMatch,
+  updateMatchProfileVisibility,
   updateMatch,
 } from "./match.controller.js";
 
@@ -80,6 +81,26 @@ matchRouter.put(
   requireAuth,
   requireCsrf,
   rateMatch,
+);
+
+matchRouter.options(
+  "/matches/:matchId/profile-visibility",
+  requireWebOrigin,
+  (_request, response) => {
+    response.setHeader("Access-Control-Allow-Methods", "PUT");
+    response.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, X-CSRF-Token",
+    );
+    response.sendStatus(204);
+  },
+);
+matchRouter.put(
+  "/matches/:matchId/profile-visibility",
+  requireWebOrigin,
+  requireAuth,
+  requireCsrf,
+  updateMatchProfileVisibility,
 );
 
 matchRouter.post(

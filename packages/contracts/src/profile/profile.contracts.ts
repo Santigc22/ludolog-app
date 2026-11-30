@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+import {
+  PaginationMetaSchema,
+  PaginationQuerySchema,
+} from "../common/pagination.contracts.js";
+
 const nullableTrimmedText = (maximum: number) =>
   z.string().trim().min(1).max(maximum).nullable();
 const httpUrl = z
@@ -46,6 +51,7 @@ export const PublicProfileSchema = z.object({
   locationText: z.string().nullable(),
   visibility: ProfileVisibilitySchema,
   isFriend: z.boolean(),
+  publicCollectionCount: z.number().int().nonnegative(),
   collections: z.array(PublicProfileCollectionSchema),
 });
 
@@ -61,6 +67,60 @@ export const PublicProfileParamsSchema = z.object({
     .max(80)
     .regex(/^[a-zA-Z0-9_-]+$/)
     .transform((value) => value.toLowerCase()),
+});
+
+export const PublicProfileMatchQuerySchema = PaginationQuerySchema.strict();
+export const PublicProfileCollectionQuerySchema =
+  PaginationQuerySchema.strict();
+export const PublicProfileCollectionListResponseSchema = z.object({
+  collections: z.array(PublicProfileCollectionSchema),
+  pagination: PaginationMetaSchema,
+});
+export const PublicProfileMatchSchema = z.object({
+  id: z.uuid(),
+  game: z.object({
+    id: z.uuid(),
+    name: z.string().min(1).max(220),
+    coverMediaId: z.uuid().nullable(),
+  }),
+  startedAt: z.iso.datetime(),
+  durationMinutes: z.number().int().nonnegative().nullable(),
+  profileOwnerOutcome: z.enum(["WIN", "LOSS", "DRAW", "NO_RESULT"]).nullable(),
+  profileOwnerScore: z.number().nullable(),
+  participantCount: z.number().int().positive(),
+});
+export const PublicProfileMatchListResponseSchema = z.object({
+  matches: z.array(PublicProfileMatchSchema),
+  pagination: PaginationMetaSchema,
+});
+export const PublicProfileMatchParamsSchema = PublicProfileParamsSchema.extend({
+  matchId: z.uuid(),
+});
+export const PublicProfileMatchParticipantSchema = z.object({
+  seatOrder: z.number().int().positive(),
+  identity: z.enum(["PROFILE", "PRIVATE", "GUEST"]),
+  displayName: z.string().min(1).max(160),
+  username: z.string().min(1).max(80).nullable(),
+  outcome: z.enum(["WIN", "LOSS", "DRAW", "NO_RESULT"]),
+  score: z.number().nullable(),
+});
+export const PublicProfileMatchDetailSchema = z.object({
+  id: z.uuid(),
+  game: z.object({
+    id: z.uuid(),
+    name: z.string().min(1).max(220),
+    coverMediaId: z.uuid().nullable(),
+  }),
+  editionName: z.string().nullable(),
+  startedAt: z.iso.datetime(),
+  durationMinutes: z.number().int().nonnegative().nullable(),
+  location: z.string().nullable(),
+  notes: z.string().nullable(),
+  creatorDetailsVisible: z.boolean(),
+  participants: z.array(PublicProfileMatchParticipantSchema).min(1),
+});
+export const PublicProfileMatchDetailResponseSchema = z.object({
+  match: PublicProfileMatchDetailSchema,
 });
 
 export const UpdateOwnProfileRequestSchema = z
@@ -84,6 +144,31 @@ export type PublicProfileCollection = z.infer<
 export type PublicProfile = z.infer<typeof PublicProfileSchema>;
 export type PublicProfileResponse = z.infer<typeof PublicProfileResponseSchema>;
 export type PublicProfileParams = z.infer<typeof PublicProfileParamsSchema>;
+export type PublicProfileMatchQuery = z.output<
+  typeof PublicProfileMatchQuerySchema
+>;
+export type PublicProfileCollectionQuery = z.output<
+  typeof PublicProfileCollectionQuerySchema
+>;
+export type PublicProfileCollectionListResponse = z.infer<
+  typeof PublicProfileCollectionListResponseSchema
+>;
+export type PublicProfileMatch = z.infer<typeof PublicProfileMatchSchema>;
+export type PublicProfileMatchListResponse = z.infer<
+  typeof PublicProfileMatchListResponseSchema
+>;
+export type PublicProfileMatchParams = z.infer<
+  typeof PublicProfileMatchParamsSchema
+>;
+export type PublicProfileMatchParticipant = z.infer<
+  typeof PublicProfileMatchParticipantSchema
+>;
+export type PublicProfileMatchDetail = z.infer<
+  typeof PublicProfileMatchDetailSchema
+>;
+export type PublicProfileMatchDetailResponse = z.infer<
+  typeof PublicProfileMatchDetailResponseSchema
+>;
 export type UpdateOwnProfileRequest = z.input<
   typeof UpdateOwnProfileRequestSchema
 >;

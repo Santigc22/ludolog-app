@@ -1,17 +1,27 @@
 import {
+  PublicProfileCollectionQuerySchema,
+  PublicProfileMatchParamsSchema,
   PublicProfileParamsSchema,
+  PublicProfileMatchQuerySchema,
   UpdateOwnProfileRequestSchema,
   type ErrorResponse,
   type OwnProfileResponse,
+  type PublicProfileCollectionListResponse,
+  type PublicProfileMatchDetailResponse,
+  type PublicProfileMatchParams,
   type PublicProfileParams,
   type PublicProfileResponse,
+  type PublicProfileMatchListResponse,
 } from "@ludoteca/contracts";
 import type { RequestHandler } from "express";
 
 import { ApplicationError } from "../../errors/application-error.js";
 import {
   getProfileForUser,
+  getVisibleProfileCollectionsForUser,
+  getVisibleProfileMatchDetailForUser,
   getVisibleProfileForUser,
+  getVisibleProfileMatchesForUser,
   updateProfileForUser,
 } from "./profile.service.js";
 
@@ -56,6 +66,80 @@ export const getPublicProfile: RequestHandler<
   );
   response.setHeader("Cache-Control", "no-store");
   response.status(200).json(result);
+};
+
+export const getPublicProfileMatches: RequestHandler<
+  PublicProfileParams,
+  PublicProfileMatchListResponse | ErrorResponse
+> = async (request, response) => {
+  const params = PublicProfileParamsSchema.safeParse(request.params);
+  const query = PublicProfileMatchQuerySchema.safeParse(request.query);
+  if (!params.success || !query.success) {
+    throw new ApplicationError({
+      code: "VALIDATION_ERROR",
+      message: "The request is invalid.",
+      statusCode: 400,
+    });
+  }
+  response.setHeader("Cache-Control", "no-store");
+  response
+    .status(200)
+    .json(
+      await getVisibleProfileMatchesForUser(
+        params.data.username,
+        authenticatedUserId(request),
+        query.data,
+      ),
+    );
+};
+
+export const getPublicProfileCollections: RequestHandler<
+  PublicProfileParams,
+  PublicProfileCollectionListResponse | ErrorResponse
+> = async (request, response) => {
+  const params = PublicProfileParamsSchema.safeParse(request.params);
+  const query = PublicProfileCollectionQuerySchema.safeParse(request.query);
+  if (!params.success || !query.success) {
+    throw new ApplicationError({
+      code: "VALIDATION_ERROR",
+      message: "The request is invalid.",
+      statusCode: 400,
+    });
+  }
+  response.setHeader("Cache-Control", "no-store");
+  response
+    .status(200)
+    .json(
+      await getVisibleProfileCollectionsForUser(
+        params.data.username,
+        authenticatedUserId(request),
+        query.data,
+      ),
+    );
+};
+
+export const getPublicProfileMatchDetail: RequestHandler<
+  PublicProfileMatchParams,
+  PublicProfileMatchDetailResponse | ErrorResponse
+> = async (request, response) => {
+  const params = PublicProfileMatchParamsSchema.safeParse(request.params);
+  if (!params.success) {
+    throw new ApplicationError({
+      code: "VALIDATION_ERROR",
+      message: "The route parameters are invalid.",
+      statusCode: 400,
+    });
+  }
+  response.setHeader("Cache-Control", "no-store");
+  response
+    .status(200)
+    .json(
+      await getVisibleProfileMatchDetailForUser(
+        params.data.username,
+        params.data.matchId,
+        authenticatedUserId(request),
+      ),
+    );
 };
 
 export const patchOwnProfile: RequestHandler<

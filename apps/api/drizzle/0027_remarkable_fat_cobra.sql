@@ -1,0 +1,2 @@
+CREATE UNIQUE INDEX "achievement_definitions_active_category_sort_unique" ON "achievement_definitions" USING btree ("category_code","sort_order") WHERE "achievement_definitions"."is_active" = true;--> statement-breakpoint
+ALTER TABLE "user_achievements" ADD CONSTRAINT "user_achievements_seen_after_unlock" CHECK ("user_achievements"."seen_at" IS NULL OR "user_achievements"."seen_at" >= "user_achievements"."unlocked_at");

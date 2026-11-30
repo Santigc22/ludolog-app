@@ -79,6 +79,22 @@ function validateRatingStatus(
   }
 }
 
+function validatePublicVisibility(
+  value: Readonly<{
+    status?: z.infer<typeof MatchStatusSchema> | undefined;
+    visibility?: z.infer<typeof MatchVisibilitySchema> | undefined;
+  }>,
+  context: z.RefinementCtx,
+) {
+  if (value.visibility === "PUBLIC" && value.status !== "COMPLETED") {
+    context.addIssue({
+      code: "custom",
+      message: "Only a completed match can be public.",
+      path: ["visibility"],
+    });
+  }
+}
+
 function validateParticipantResults(
   value: Readonly<{
     status?: z.infer<typeof MatchStatusSchema> | undefined;
@@ -151,6 +167,7 @@ export const CreateMatchRequestSchema = z
   .strict()
   .superRefine(validateParticipantResults)
   .superRefine(validateRatingStatus)
+  .superRefine(validatePublicVisibility)
   .superRefine(validateUniqueParticipantIdentities);
 
 export const UpdateMatchRequestSchema = z
@@ -190,6 +207,19 @@ export const UpdateMatchRequestSchema = z
         code: "custom",
         message: "Only a completed match can update a game rating.",
         path: ["rating"],
+      });
+    }
+  })
+  .superRefine((value, context) => {
+    if (
+      value.visibility === "PUBLIC" &&
+      value.status !== undefined &&
+      value.status !== "COMPLETED"
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Only a completed match can be public.",
+        path: ["visibility"],
       });
     }
   })
@@ -295,6 +325,9 @@ export const RateMatchRequestSchema = z
     rating: z.number().min(1).max(10).multipleOf(0.1).nullable(),
   })
   .strict();
+export const UpdateMatchProfileVisibilityRequestSchema = z
+  .object({ visibility: MatchVisibilitySchema })
+  .strict();
 export const RateMatchResponseSchema = z.object({
   gameId: z.uuid(),
   rating: z.number().min(1).max(10).nullable(),
@@ -338,5 +371,8 @@ export type MatchInvitationMutationResponse = z.infer<
 >;
 export type RateMatchRequest = z.infer<typeof RateMatchRequestSchema>;
 export type RateMatchResponse = z.infer<typeof RateMatchResponseSchema>;
+export type UpdateMatchProfileVisibilityRequest = z.infer<
+  typeof UpdateMatchProfileVisibilityRequestSchema
+>;
 export type MatchResponse = z.infer<typeof MatchResponseSchema>;
 export type MatchListResponse = z.infer<typeof MatchListResponseSchema>;

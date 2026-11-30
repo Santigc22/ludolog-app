@@ -27,8 +27,8 @@ const outcomeLabels: Record<MatchOutcome, string> = {
   NO_RESULT: "Sin resultado",
 };
 const visibilityLabels = {
-  PRIVATE: "Privada",
-  PUBLIC: "Pública",
+  PRIVATE: "Oculta de tu perfil",
+  PUBLIC: "Visible en tu perfil",
 } as const;
 
 function startOfDay(date: Date) {
@@ -648,7 +648,7 @@ export function GameCalendarWorkspace() {
                 <dd>{detailMatch.location ?? "Sin registrar"}</dd>
               </div>
               <div>
-                <dt>Visibilidad</dt>
+                <dt>En tu perfil</dt>
                 <dd>{visibilityLabels[detailMatch.visibility]}</dd>
               </div>
               <div>

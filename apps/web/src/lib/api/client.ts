@@ -1,5 +1,6 @@
 import { ErrorResponseSchema } from "@ludoteca/contracts";
 
+import { announceAchievementsChanged } from "../achievements-attention";
 import { getPublicApiBaseUrl } from "../config/public-env";
 
 type Parser<T> = {
@@ -57,7 +58,11 @@ export async function apiFetch<T>(
     throw new ApiRequestError(response.status);
   }
 
-  return responseSchema.parse(await response.json());
+  const result = responseSchema.parse(await response.json());
+  if (init?.method && init.method.toUpperCase() !== "GET") {
+    announceAchievementsChanged();
+  }
+  return result;
 }
 
 export function readBrowserCookie(name: string): string | null {

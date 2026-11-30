@@ -7,6 +7,7 @@ import type {
 } from "@ludoteca/contracts";
 
 import { ApplicationError } from "../../errors/application-error.js";
+import { refreshAchievementsAfterFriendshipChange } from "../achievement/achievement.service.js";
 import {
   acceptFriendRequest,
   cancelFriendRequest,
@@ -67,8 +68,16 @@ async function requiredRelationship(
   });
 }
 
-export const acceptRequest = (userId: string, relationshipId: string) =>
-  acceptFriendRequest(userId, relationshipId).then(requiredRelationship);
+export async function acceptRequest(
+  userId: string,
+  relationshipId: string,
+): Promise<FriendshipMutationResponse> {
+  const response = await requiredRelationship(
+    await acceptFriendRequest(userId, relationshipId),
+  );
+  await refreshAchievementsAfterFriendshipChange(relationshipId);
+  return response;
+}
 
 export const rejectRequest = (userId: string, relationshipId: string) =>
   rejectFriendRequest(userId, relationshipId).then(requiredRelationship);

@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 
 import {
+  AchievementAttentionResponseSchema,
+  AchievementCatalogResponseSchema,
+  AchievementsSeenResponseSchema,
   BulkCreatePublicGamesRequestSchema,
   CollectionDetailResponseSchema,
   CollectionIdParamsSchema,
@@ -36,7 +39,13 @@ import {
   WishlistGameListResponseSchema,
   WishlistGameResponseSchema,
   UpdateMatchRequestSchema,
+  UpdateMatchProfileVisibilityRequestSchema,
   PaginationQuerySchema,
+  PersonalStatisticsActivityResponseSchema,
+  PersonalStatisticsGameTableQuerySchema,
+  PersonalStatisticsGameTableResponseSchema,
+  PersonalStatisticsMostPlayedResponseSchema,
+  PersonalStatisticsSummaryResponseSchema,
   RegisterRequestSchema,
   RegisterResponseSchema,
   SendFriendRequestSchema,
@@ -49,6 +58,156 @@ import {
   UpdateOwnProfileRequestSchema,
   UpdatePublicGameRequestSchema,
 } from "../src/index.js";
+
+test("validates an achievement catalog with progress and unlock state", () => {
+  const response = {
+    achievements: [
+      {
+        code: "COLLECTION_FIRST_PIECE",
+        category: "COLLECTION",
+        metric: "OWNED_DISTINCT_GAMES",
+        name: "Primera pieza",
+        description: "Añadiste tu primer juego a una ludoteca.",
+        badgeKey: "collection-tier-01",
+        threshold: 1,
+        progress: 3,
+        progressPercentage: 100,
+        unlocked: true,
+        unlockedAt: "2026-11-29T12:00:00.000Z",
+      },
+    ],
+    summary: {
+      totalCount: 1,
+      unlockedCount: 1,
+      progressPercentage: 100,
+    },
+  };
+
+  expect(AchievementCatalogResponseSchema.parse(response)).toEqual(response);
+  expect(
+    AchievementCatalogResponseSchema.safeParse({
+      ...response,
+      achievements: [{ ...response.achievements[0], progressPercentage: 101 }],
+    }).success,
+  ).toBe(false);
+});
+
+test("validates achievement attention and seen acknowledgements", () => {
+  expect(AchievementAttentionResponseSchema.parse({ unseenCount: 3 })).toEqual({
+    unseenCount: 3,
+  });
+  expect(
+    AchievementAttentionResponseSchema.safeParse({ unseenCount: -1 }).success,
+  ).toBe(false);
+  expect(AchievementsSeenResponseSchema.parse({ markedSeen: true })).toEqual({
+    markedSeen: true,
+  });
+});
+
+test("validates the personal statistics summary and nullable win rate", () => {
+  const summary = {
+    friendCount: 3,
+    completedMatchCount: 12,
+    uniqueGameCount: 5,
+    winCount: 4,
+    winRate: 40,
+    matchesWithResultCount: 10,
+    totalMinutes: 725,
+    matchesWithDurationCount: 9,
+  };
+  expect(
+    PersonalStatisticsSummaryResponseSchema.parse({ summary }).summary,
+  ).toEqual(summary);
+  expect(
+    PersonalStatisticsSummaryResponseSchema.safeParse({
+      summary: { ...summary, winRate: null },
+    }).success,
+  ).toBe(true);
+  expect(
+    PersonalStatisticsSummaryResponseSchema.safeParse({
+      summary: { ...summary, winRate: 101 },
+    }).success,
+  ).toBe(false);
+});
+
+test("requires exactly twelve valid months in statistics activity", () => {
+  const months = Array.from({ length: 12 }, (_, index) => ({
+    month: `2026-${String(index + 1).padStart(2, "0")}`,
+    matchCount: index,
+    uniqueGameCount: index,
+    totalMinutes: index * 30,
+    matchesWithDurationCount: index,
+  }));
+  expect(
+    PersonalStatisticsActivityResponseSchema.safeParse({ months }).success,
+  ).toBe(true);
+  expect(
+    PersonalStatisticsActivityResponseSchema.safeParse({
+      months: months.slice(1),
+    }).success,
+  ).toBe(false);
+  expect(
+    PersonalStatisticsActivityResponseSchema.safeParse({
+      months: [{ ...months[0], month: "2026-13" }, ...months.slice(1)],
+    }).success,
+  ).toBe(false);
+});
+
+test("limits the most-played statistics ranking to five valid games", () => {
+  const game = (index: number) => ({
+    gameId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    name: `Juego ${index}`,
+    coverMediaId: null,
+    playCount: index + 1,
+  });
+  expect(
+    PersonalStatisticsMostPlayedResponseSchema.safeParse({
+      games: Array.from({ length: 5 }, (_, index) => game(index)),
+    }).success,
+  ).toBe(true);
+  expect(
+    PersonalStatisticsMostPlayedResponseSchema.safeParse({
+      games: Array.from({ length: 6 }, (_, index) => game(index)),
+    }).success,
+  ).toBe(false);
+  expect(
+    PersonalStatisticsMostPlayedResponseSchema.safeParse({
+      games: [{ ...game(1), playCount: 0 }],
+    }).success,
+  ).toBe(false);
+});
+
+test("normalizes and validates the paginated per-game statistics table", () => {
+  expect(PersonalStatisticsGameTableQuerySchema.parse({ page: "2" })).toEqual({
+    page: 2,
+    pageSize: 10,
+  });
+  expect(
+    PersonalStatisticsGameTableResponseSchema.safeParse({
+      games: [
+        {
+          gameId: "00000000-0000-4000-8000-000000000001",
+          name: "Azul",
+          coverMediaId: null,
+          matchCount: 5,
+          winCount: 2,
+          lossCount: 1,
+          drawCount: 1,
+          matchesWithResultCount: 4,
+          winRate: 50,
+          totalMinutes: 210,
+          matchesWithDurationCount: 4,
+        },
+      ],
+      pagination: {
+        page: 1,
+        pageSize: 10,
+        totalItems: 1,
+        totalPages: 1,
+      },
+    }).success,
+  ).toBe(true);
+});
 
 test("validates social search and friend request inputs", () => {
   expect(SocialUserSearchQuerySchema.parse({ q: " pep " })).toEqual({
@@ -348,6 +507,37 @@ test("keeps planned matches free of outcomes and scores", () => {
       participants: [{ guestName: "Invitada", outcome: "WIN" }],
     }).success,
   ).toBe(false);
+});
+
+test("only allows completed matches to be public", () => {
+  const base = {
+    gameId: "4e145b05-1f8c-4b3f-a535-3c474bb55e95",
+    startedAt: "2027-01-10T15:00:00.000Z",
+    participants: [{ guestName: "Invitada" }],
+  };
+  expect(
+    CreateMatchRequestSchema.safeParse({
+      ...base,
+      status: "PLANNED",
+      visibility: "PUBLIC",
+    }).success,
+  ).toBe(false);
+  expect(
+    CreateMatchRequestSchema.safeParse({
+      ...base,
+      status: "COMPLETED",
+      visibility: "PUBLIC",
+    }).success,
+  ).toBe(true);
+  expect(
+    UpdateMatchRequestSchema.safeParse({
+      status: "CANCELLED",
+      visibility: "PUBLIC",
+    }).success,
+  ).toBe(false);
+  expect(
+    UpdateMatchProfileVisibilityRequestSchema.parse({ visibility: "PUBLIC" }),
+  ).toEqual({ visibility: "PUBLIC" });
 });
 
 test("normalizes copy creation and keeps lifecycle fields server-owned", () => {

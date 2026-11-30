@@ -7,10 +7,12 @@ import {
   RateMatchRequestSchema,
   RateMatchResponseSchema,
   UpdateMatchRequestSchema,
+  UpdateMatchProfileVisibilityRequestSchema,
   type CreateMatchRequest,
   type MatchListQuery,
   type RateMatchRequest,
   type UpdateMatchRequest,
+  type UpdateMatchProfileVisibilityRequest,
 } from "@ludoteca/contracts";
 
 import { apiFetch, readBrowserCookie } from "./client";
@@ -105,6 +107,25 @@ export function rateMatch(matchId: string, input: RateMatchRequest) {
   return apiFetch(
     `matches/${encodeURIComponent(matchId)}/rating`,
     RateMatchResponseSchema,
+    {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        "x-csrf-token": readBrowserCookie("XSRF-TOKEN") ?? "",
+      },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function updateMatchProfileVisibility(
+  matchId: string,
+  input: UpdateMatchProfileVisibilityRequest,
+) {
+  const body = UpdateMatchProfileVisibilityRequestSchema.parse(input);
+  return apiFetch(
+    `matches/${encodeURIComponent(matchId)}/profile-visibility`,
+    MatchResponseSchema,
     {
       method: "PUT",
       headers: {

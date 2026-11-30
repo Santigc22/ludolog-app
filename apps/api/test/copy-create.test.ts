@@ -214,17 +214,23 @@ test("creates a copy, open history, optional acquisition and audit atomically", 
     history_count: string;
     acquisition_count: string;
     audit_count: string;
+    achievement_count: string;
   }>(
     `SELECT
        (SELECT COUNT(*) FROM copy_collection_history WHERE copy_id = $1 AND ended_at IS NULL)::text AS history_count,
        (SELECT COUNT(*) FROM acquisitions WHERE copy_id = $1)::text AS acquisition_count,
-       (SELECT COUNT(*) FROM audit_logs WHERE resource_type = 'COPY' AND resource_id = $1)::text AS audit_count`,
-    [body.copy.id],
+       (SELECT COUNT(*) FROM audit_logs WHERE resource_type = 'COPY' AND resource_id = $1)::text AS audit_count,
+       (SELECT COUNT(*) FROM user_achievements
+        WHERE user_id = $2
+          AND achievement_code = 'COLLECTION_FIRST_PIECE')::text
+         AS achievement_count`,
+    [body.copy.id, ownerId],
   );
   expect(related.rows[0]).toEqual({
     history_count: "1",
     acquisition_count: "1",
     audit_count: "1",
+    achievement_count: "1",
   });
 });
 
